@@ -371,3 +371,8 @@ button.alert { font: inherit; color: inherit; }
 .vac-bar { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; margin: .5rem 0 .3rem; }
 .vac-bar i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
 .vac-bar i.bad { background: var(--bad); }
+.aud-q { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: .8rem; padding: .7rem 0; border-top: 1px solid var(--border); }
+.aud-p { font-weight: 500; padding-top: .3rem; }
+.aud-r { display: grid; grid-template-columns: 160px 1fr; gap: .5rem; }
+.aud-r textarea { min-height: 2.6rem; }
+@media (max-width: 860px) { .aud-q, .aud-r { grid-template-columns: 1fr; } }

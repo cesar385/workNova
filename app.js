@@ -126,6 +126,7 @@ const MENU = [
   ['aprobaciones', 'Aprobaciones', 'square-check-big', 'gestor', 'Gestión de talento'],
   ['sucesion', 'Sucesión', 'trending-up', 'gestor', 'Gestión de talento'],
   ['reportes', 'Reportes', 'chart-column', 'gestor', 'Administración'],
+  ['auditoriarrhh', 'Auditoría de RR.HH.', 'clipboard-check', 'gestor', 'Administración'],
   ['empresa', 'Empresa', 'building-2', 'todos', 'Administración'],
   ['usuarios', 'Usuarios y roles', 'user-check', 'admin', 'Administración'],
   ['auditoria', 'Historial de cambios', 'history', 'admin', 'Administración'],

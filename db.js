@@ -7,12 +7,12 @@ export const DEPARTAMENTOS = ['Tecnología', 'Recursos Humanos', 'Comercial', 'F
 
 const TABLAS = ['usuarios', 'empleados', 'candidatos', 'permisos', 'evaluaciones', 'objetivos',
   'capacitaciones', 'documentos', 'recibos', 'sucesion', 'conversaciones', 'mensajes', 'notificaciones', 'empresa',
-  'asistencia', 'feriados', 'auditoria', 'comunicados'];
+  'asistencia', 'feriados', 'auditoria', 'comunicados', 'perfiles', 'auditorias'];
 
 // Tablas cuyos cambios se registran en el historial
 const AUDITADAS = { usuarios: 'Usuario', empleados: 'Empleado', candidatos: 'Candidato', permisos: 'Permiso', evaluaciones: 'Evaluación',
-  objetivos: 'Objetivo', capacitaciones: 'Capacitación', documentos: 'Documento', recibos: 'Recibo', sucesion: 'Plan de sucesión', empresa: 'Empresa', feriados: 'Feriado', comunicados: 'Comunicado' };
-const etiqueta = (r) => r.nombre_completo || r.nombre || r.titulo || r.puesto || r.empleado || r.periodo || r.fecha || r.id;
+  objetivos: 'Objetivo', capacitaciones: 'Capacitación', documentos: 'Documento', recibos: 'Recibo', sucesion: 'Plan de sucesión', empresa: 'Empresa', feriados: 'Feriado', comunicados: 'Comunicado', perfiles: 'Perfil de puesto', auditorias: 'Auditoría de RR.HH.' };
+const etiqueta = (r) => r.nombre_completo || r.nombre || r.organizacion || r.titulo || r.puesto || r.empleado || r.periodo || r.fecha || r.id;
 
 // Feriados nacionales de Argentina 2026 (verificar y editar desde Calendario)
 const FERIADOS_2026 = [
@@ -27,6 +27,22 @@ const FERIADOS_2026 = [
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const hoy = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+
+// Perfiles de puesto de ejemplo (trabajo del Grupo A, U2 e informe final)
+const PERFILES_EJEMPLO = () => [
+  { id: uid(), creado: '2025-10-01', nombre: 'Coordinador/a de Atención al Cliente', unidad: 'Atención al Cliente', departamento: 'Comercial', reporta: 'Dirección de RR.HH.', a_cargo: 'Agentes telefónicos y presenciales', estado: 'cubierta',
+    interacciones: 'Área comercial, tecnología y clientes', mision: 'Coordinar la atención a clientes para garantizar respuestas ágiles y de calidad, acompañando el crecimiento del área comercial.',
+    funciones: 'Supervisar al equipo de agentes telefónicos y presenciales.\nResolver reclamos complejos y coordinar respuestas con otras áreas.\nMonitorear indicadores de satisfacción y tiempos de respuesta.\nProponer mejoras en los procesos de atención y fidelización.',
+    competencias: 'Comunicación efectiva, liderazgo y empatía, resolución de conflictos, manejo de CRM y herramientas digitales.', estudios: '', conocimientos: 'CRM, indicadores de gestión de atención', idiomas: '', experiencia: 'Experiencia en supervisión de equipos de atención', otros: '', canales: 'LinkedIn, Computrabajo, universidades locales (UNC, Siglo 21)' },
+  { id: uid(), creado: '2025-10-01', nombre: 'Coordinador/a de Formación y Desarrollo', unidad: 'Departamento de Recursos Humanos', departamento: 'Recursos Humanos', reporta: 'Gerencia de Recursos Humanos', a_cargo: 'Instructores internos y pasantes del área', estado: 'abierta',
+    interacciones: 'Todas las áreas de la organización, consultores externos, universidades y plataformas de capacitación virtual',
+    mision: 'Diseñar, implementar y evaluar programas de formación continua que potencien el desarrollo de competencias del personal en alineación con la estrategia organizacional. Promover una cultura de aprendizaje, mejora continua e innovación interna.',
+    funciones: '', competencias: 'Capacidad de planificación, liderazgo pedagógico, pensamiento estratégico, orientación a resultados, empatía, habilidad para la facilitación de grupos, comunicación asertiva, innovación metodológica, gestión del cambio y evaluación de impacto.',
+    estudios: 'Profesional universitario en Psicología, Ciencias de la Educación, Recursos Humanos o carreras afines. Deseable especialización o maestría en formación organizacional o desarrollo del talento.',
+    conocimientos: 'Diseño instruccional, educación de adultos, metodologías activas de enseñanza, gestión por competencias, plataformas LMS, análisis de necesidades de capacitación, evaluación del aprendizaje.',
+    idiomas: 'Inglés técnico nivel intermedio. Deseable nivel avanzado.', experiencia: 'Mínimo 3 años en roles similares en entornos organizacionales, preferentemente en industrias intensivas en conocimiento o servicios.',
+    otros: 'Buena capacidad de adaptación. Habilidades digitales avanzadas. Disponibilidad para viajar a sedes regionales. Proactividad y autonomía en el trabajo.', canales: '' },
+];
 
 function semilla() {
   const emp = (nombre, email, puesto, dep, tel, salario, desempeno, habilidades, extra = {}) => ({
@@ -47,6 +63,8 @@ function semilla() {
     empleados,
     asistencia: [],
     auditoria: [],
+    perfiles: PERFILES_EJEMPLO(), _perfiles_ok: true,
+    auditorias: [],
     feriados: FERIADOS_2026.map(([fecha, nombre]) => ({ id: uid(), fecha, nombre })),
     candidatos: [
       { id: uid(), nombre: 'Sofía Morales', email: 'sofia.morales@mail.com', telefono: '', puesto: 'Desarrollador Full Stack', departamento: 'Tecnología', experiencia: 4, etapa: 'preseleccionado', puntaje: 0, notas: '' },
@@ -101,6 +119,7 @@ function cargar() {
   try { data = JSON.parse(localStorage.getItem(KEY)); } catch { data = null; }
   if (!data) { data = semilla(); guardar(); }
   for (const t of TABLAS) if (!Array.isArray(data[t])) data[t] = [];
+  if (!data._perfiles_ok) { if (!data.perfiles.length) data.perfiles = PERFILES_EJEMPLO(); data._perfiles_ok = true; guardar(); }
   if (!data.feriados.length && !data._feriados_ok) { data.feriados = FERIADOS_2026.map(([fecha, nombre]) => ({ id: uid(), fecha, nombre })); data._feriados_ok = true; guardar(); }
 }
 let actor = () => null;

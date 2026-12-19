@@ -148,10 +148,11 @@ function empleados(c) {
     box.innerHTML = lista.length ? lista.map((e) => `<div class="card emp-card">
       <div class="emp-head"><span class="avatar lg">${inicial(e.nombre_completo)}</span><div style="flex:1;min-width:0"><b>${esc(e.nombre_completo)}</b><small>${esc(e.puesto)}</small></div>${estadoPill(e.estado)}</div>
       <div class="emp-info"><div>${icon('building')}<span>${esc(e.departamento)}</span></div><div>${icon('mail')}<span>${esc(e.email)}</span></div><div>${icon('phone')}<span>${esc(e.telefono || e.celular || '—')}</span></div><div>${icon('calendar')}<span>Desde ${fecha(e.fecha_ingreso)}</span></div></div>
-      <div class="emp-actions"><a class="btn sm" href="#/empleado/${e.id}">${icon('eye')} Ver</a><button class="btn sm btn-icon" data-edit="${e.id}" title="Editar">${icon('pencil')}</button><button class="btn sm btn-icon danger" data-del="${e.id}" title="Eliminar">${icon('trash-2')}</button></div>
+      <div class="emp-actions"><a class="btn sm" href="#/empleado/${e.id}">${icon('eye')} Ver</a><button class="btn sm btn-icon" data-edit="${e.id}" title="Editar">${icon('pencil')}</button><button class="btn sm btn-icon danger" data-del="${e.id}" title="${e.estado === 'inactivo' ? 'Eliminar definitivamente' : 'Dar de baja'}">${icon(e.estado === 'inactivo' ? 'trash-2' : 'user-minus')}</button></div>
+      ${e.estado === 'inactivo' && e.baja_motivo ? `<small class="muted">Baja ${fecha(e.baja_fecha)} · ${esc(e.baja_motivo)}</small>` : ''}
     </div>`).join('') : `<div class="card" style="grid-column:1/-1">${vacio('No hay empleados que coincidan', 'users')}</div>`;
     on(box, '[data-edit]', 'click', (b) => editarEmpleado(db.get('empleados', b.dataset.edit)));
-    on(box, '[data-del]', 'click', async (b) => { const e = db.get('empleados', b.dataset.del); if (await confirmar(`¿Eliminar a ${e.nombre_completo}? Esta acción no se puede deshacer.`)) { db.remove('empleados', e.id); toast('Empleado eliminado'); render(); } });
+    on(box, '[data-del]', 'click', (b) => darDeBaja(db.get('empleados', b.dataset.del)));
     refrescarIconos();
   };
   c.querySelector('[data-q]').oninput = (e) => { filtroEmp.q = e.target.value; pintar(); };
@@ -161,6 +162,22 @@ function empleados(c) {
   c.querySelector('[data-liq]').onclick = () => liquidarMes();
   c.querySelector('[data-sac]').onclick = () => liquidarSAC();
   pintar();
+}
+
+const MOTIVOS_BAJA = ['Renuncia', 'Jubilación', 'Mutuo acuerdo (art. 241 LCT)', 'Despido sin causa', 'Despido con causa', 'Fin de contrato a plazo fijo / eventual', 'Período de prueba no superado', 'Fallecimiento', 'Abandono de trabajo', 'Otro'];
+async function darDeBaja(e) {
+  if (e.estado === 'inactivo') {
+    if (await confirmar(`${e.nombre_completo} ya está dado/a de baja. ¿Eliminar su legajo definitivamente? Se pierde el registro para los reportes de rotación. Esta acción no se puede deshacer.`, { ok: 'Eliminar' })) { db.remove('empleados', e.id); toast('Legajo eliminado'); render(); }
+    return;
+  }
+  const r = await formulario({ titulo: `Dar de baja · ${e.nombre_completo}`, campos: [
+    { k: 'baja_motivo', label: 'Motivo de la baja', type: 'select', options: MOTIVOS_BAJA, req: true, full: true },
+    { k: 'baja_fecha', label: 'Fecha de baja', type: 'date', def: hoyISO(), req: true },
+    { k: 'baja_comentario', label: 'Comentarios (opcional)', type: 'textarea', full: true },
+    { sec: 'El legajo queda guardado como inactivo: se conserva su historial y cuenta para la rotación en Reportes. Podés reactivarlo editando el estado.', color: 't' }], guardar: 'Confirmar baja' });
+  if (!r) return;
+  db.update('empleados', e.id, { ...r, estado: 'inactivo' });
+  toast('Empleado dado de baja'); render();
 }
 
 function fichaEmpleado(e) {
@@ -253,16 +270,17 @@ function numeroALetras(n) {
 const ETAPAS = [['aplicado', 'Aplicados', '#e2e8f0'], ['preseleccionado', 'Preseleccionados', '#bfdbfe'], ['entrevista', 'Entrevista', '#e9d5ff'], ['evaluacion_final', 'Evaluación Final', '#fef08a'], ['contratado', 'Contratados', '#bbf7d0']];
 let qCand = '';
 async function editarCandidato(x = null, depFijo = null) {
-  const r = await formulario({ titulo: x ? 'Editar candidato' : 'Nuevo candidato', valores: x || { etapa: 'aplicado', departamento: depFijo || DEPARTAMENTOS[0] }, campos: [
+  const nuevo = !x || x._nuevo;
+  const r = await formulario({ titulo: nuevo ? 'Nuevo candidato' : 'Editar candidato', valores: x || { etapa: 'aplicado', departamento: depFijo || DEPARTAMENTOS[0] }, campos: [
     { k: 'nombre', label: 'Nombre y apellido', req: true }, { k: 'email', label: 'Correo', type: 'email' },
     { k: 'telefono', label: 'Teléfono' }, { k: 'puesto', label: 'Puesto al que se postula', req: true },
     { k: 'departamento', label: 'Departamento', type: 'select', options: DEPARTAMENTOS },
-    { k: 'experiencia', label: 'Años de experiencia', type: 'number', min: 0 },
+    { k: 'formacion', label: 'Formación' }, { k: 'experiencia', label: 'Años de experiencia', type: 'number', min: 0 },
     { k: 'etapa', label: 'Etapa', type: 'select', options: [...ETAPAS.map(([k, l]) => [k, l]), ['rechazado', 'Rechazado']] },
     { k: 'puntaje', label: 'Puntaje (0-10)', type: 'number', min: 0, max: 10, step: 0.1 },
     { k: 'notas', label: 'Notas', type: 'textarea', full: true }] });
   if (!r) return;
-  x ? db.update('candidatos', x.id, r) : db.create('candidatos', r);
+  nuevo ? db.create('candidatos', r) : db.update('candidatos', x.id, r);
   toast('Candidato guardado'); render();
 }
 function moverCandidato(id, etapa) {
@@ -277,7 +295,7 @@ function kanban(c, dep = null) {
   const lista = db.where('candidatos', (x) => (!dep || x.departamento === dep) && (!q || `${x.nombre} ${x.puesto}`.toLowerCase().includes(q)));
   c.innerHTML = `<div class="kanban">${ETAPAS.map(([k, l, col]) => {
     const items = lista.filter((x) => x.etapa === k);
-    return `<div class="kcol" data-col="${k}"><header style="background:${col}">${l}<span>${items.length}</span></header><div class="kbody">${items.length ? items.map((x) => `<div class="kcard" draggable="true" data-id="${x.id}"><b>${esc(x.nombre)}</b><small>${esc(x.puesto)}</small><small>${x.experiencia ?? 0} años de experiencia${dep ? '' : ' · ' + esc(x.departamento || '')}</small>${x.puntaje ? `<div class="row" style="margin-top:.5rem"><div class="bar" style="flex:1"><i style="width:${x.puntaje * 10}%"></i></div><small style="margin:0">${x.puntaje}/10</small></div>` : ''}</div>`).join('') : '<div class="empty" style="padding:1rem">No hay candidatos</div>'}</div></div>`;
+    return `<div class="kcol" data-col="${k}"><header style="background:${col}">${l}<span>${items.length}</span></header><div class="kbody">${items.length ? items.map((x) => `<div class="kcard" draggable="true" data-id="${x.id}"><b>${esc(x.nombre)}</b><small>${esc(x.puesto)}</small>${x.formacion ? `<small>${esc(x.formacion)}</small>` : ''}<small>${x.experiencia ?? 0} años de experiencia${dep ? '' : ' · ' + esc(x.departamento || '')}</small>${x.puntaje ? `<div class="row" style="margin-top:.5rem"><div class="bar" style="flex:1"><i style="width:${x.puntaje * 10}%"></i></div><small style="margin:0">${x.puntaje}/10</small></div>` : ''}</div>`).join('') : '<div class="empty" style="padding:1rem">No hay candidatos</div>'}</div></div>`;
   }).join('')}</div>`;
   on(c, '.kcard', 'dragstart', (el, e) => e.dataTransfer.setData('text/plain', el.dataset.id));
   on(c, '.kcol', 'dragover', (el, e) => { e.preventDefault(); el.classList.add('drop'); });
@@ -296,13 +314,62 @@ function detalleCandidato(x, dep) {
   m.querySelector('[data-rej]').onclick = () => { m.remove(); db.update('candidatos', x.id, { etapa: 'rechazado' }); toast('Candidato rechazado'); render(); };
   m.querySelector('[data-del]').onclick = async () => { if (await confirmar('¿Eliminar este candidato?')) { m.remove(); db.remove('candidatos', x.id); render(); } };
 }
+// ---------- PERFILES DE PUESTO (perfil para reclutamiento, U2) ----------
+const CAMPOS_PERFIL = [
+  { k: 'nombre', label: 'Nombre del puesto', req: true }, { k: 'unidad', label: 'Unidad de trabajo' },
+  { k: 'departamento', label: 'Departamento', type: 'select', options: DEPARTAMENTOS }, { k: 'reporta', label: 'A quién reporta' },
+  { k: 'a_cargo', label: 'Personal a cargo' }, { k: 'estado', label: 'Estado de la búsqueda', type: 'select', options: ['abierta', 'en pausa', 'cubierta', 'borrador'] },
+  { k: 'interacciones', label: 'Interacciones', type: 'textarea', full: true },
+  { k: 'mision', label: 'Misión del puesto', type: 'textarea', full: true },
+  { k: 'funciones', label: 'Funciones principales', type: 'textarea', full: true },
+  { k: 'competencias', label: 'Competencias', type: 'textarea', full: true },
+  { k: 'estudios', label: 'Estudios', type: 'textarea', full: true },
+  { k: 'conocimientos', label: 'Áreas de conocimiento', type: 'textarea', full: true },
+  { k: 'idiomas', label: 'Idiomas' }, { k: 'experiencia', label: 'Experiencia profesional' },
+  { k: 'otros', label: 'Otros requisitos', type: 'textarea', full: true },
+  { k: 'canales', label: 'Canales de convocatoria', full: true, placeholder: 'LinkedIn, Computrabajo, universidades...' },
+];
+async function editarPerfil(x = null) {
+  const r = await formulario({ titulo: x ? 'Editar perfil de puesto' : 'Nuevo perfil de puesto', ancho: true, valores: x || { estado: 'abierta', departamento: DEPARTAMENTOS[0] }, campos: CAMPOS_PERFIL });
+  if (!r) return;
+  x ? db.update('perfiles', x.id, r) : db.create('perfiles', r);
+  toast('Perfil guardado'); render();
+}
+function fichaPerfil(x) {
+  const fila = (l, v) => v ? `<tr><th style="width:28%">${esc(l)}</th><td style="white-space:pre-wrap">${esc(v)}</td></tr>` : '';
+  return `<h2 style="margin:0 0 .6rem">Perfil para reclutamiento · ${esc(x.nombre)}</h2><table>${CAMPOS_PERFIL.filter((f) => f.k !== 'nombre').map((f) => fila(f.label, x[f.k])).join('')}</table>`;
+}
+function panelPerfiles(c) {
+  const ps = db.list('perfiles');
+  const cls = { abierta: 'ok', 'en pausa': 'warn', cubierta: 'info', borrador: '' };
+  c.innerHTML = ps.length ? `<div class="grid g2">${ps.map((x) => { const n = db.where('candidatos', (k) => k.puesto === x.nombre).length; return `<div class="card card-pad" style="display:flex;flex-direction:column;gap:.5rem">
+    <div class="row between" style="align-items:flex-start"><div><b style="font-size:1.1rem">${esc(x.nombre)}</b><div class="muted" style="font-size:.85rem">${esc(x.unidad || x.departamento || '')}${x.reporta ? ' · reporta a ' + esc(x.reporta) : ''}</div></div><span class="pill ${cls[x.estado] || ''}">${esc(x.estado || 'abierta')}</span></div>
+    ${x.mision ? `<p class="muted" style="margin:0;font-size:.9rem">${esc(x.mision.length > 220 ? x.mision.slice(0, 220) + '…' : x.mision)}</p>` : ''}
+    <small><b>${n}</b> candidato${n === 1 ? '' : 's'} para este puesto</small>
+    <div class="row" style="margin-top:auto"><button class="btn sm" data-ver-perfil="${x.id}">${icon('eye')} Ver perfil</button><button class="btn sm" data-cand-perfil="${x.id}">${icon('user-plus')} Agregar candidato</button><button class="btn sm btn-icon" data-edit-perfil="${x.id}">${icon('pencil')}</button><button class="btn sm btn-icon danger" data-del-perfil="${x.id}">${icon('trash-2')}</button></div></div>`; }).join('')}</div>` : `<div class="card">${vacio('No hay perfiles de puesto. Creá uno para definir misión, competencias y requisitos de la búsqueda.', 'clipboard-list')}</div>`;
+  on(c, '[data-ver-perfil]', 'click', (b) => { const x = db.get('perfiles', b.dataset.verPerfil); const m = verModal(x.nombre, `<div data-doc>${fichaPerfil(x)}</div><div class="row" style="justify-content:flex-end;margin-top:1rem"><button class="btn primary" data-pr>${icon('printer')} Imprimir / PDF</button></div>`); m.querySelector('[data-pr]').onclick = () => imprimirHTML(`Perfil ${x.nombre}`, fichaPerfil(x)); });
+  on(c, '[data-cand-perfil]', 'click', (b) => { const x = db.get('perfiles', b.dataset.candPerfil); editarCandidato({ _nuevo: true, etapa: 'aplicado', puesto: x.nombre, departamento: x.departamento || DEPARTAMENTOS[0] }); });
+  on(c, '[data-edit-perfil]', 'click', (b) => editarPerfil(db.get('perfiles', b.dataset.editPerfil)));
+  on(c, '[data-del-perfil]', 'click', async (b) => { if (await confirmar('¿Eliminar este perfil de puesto?')) { db.remove('perfiles', b.dataset.delPerfil); render(); } });
+  refrescarIconos();
+}
+let tabReclu = 'candidatos';
 function reclutamiento(c) {
   const rech = db.where('candidatos', (x) => x.etapa === 'rechazado').length;
-  c.innerHTML = header('Reclutamiento y Selección', 'Gestiona el proceso de incorporación de talento', `<button class="btn primary" data-nuevo>${icon('plus')} Nuevo Candidato</button>`) +
+  const tabs = `<div class="tabs"><a href="javascript:void 0" class="tab-link ${tabReclu === 'candidatos' ? 'on' : ''}" data-tab="candidatos">${icon('users')} Candidatos</a><a href="javascript:void 0" class="tab-link ${tabReclu === 'perfiles' ? 'on' : ''}" data-tab="perfiles">${icon('clipboard-list')} Perfiles de puesto <span class="pill">${db.list('perfiles').length}</span></a></div>`;
+  if (tabReclu === 'perfiles') {
+    c.innerHTML = header('Reclutamiento y Selección', 'Perfiles de puesto para las búsquedas', `<button class="btn primary" data-nuevo-perfil>${icon('plus')} Nuevo Perfil</button>`) + tabs + '<div data-pf></div>';
+    panelPerfiles(c.querySelector('[data-pf]'));
+    c.querySelector('[data-nuevo-perfil]').onclick = () => editarPerfil();
+    on(c, '[data-tab]', 'click', (b) => { tabReclu = b.dataset.tab; render(); });
+    return;
+  }
+  c.innerHTML = header('Reclutamiento y Selección', 'Gestiona el proceso de incorporación de talento', `<button class="btn primary" data-nuevo>${icon('plus')} Nuevo Candidato</button>`) + tabs +
     `<div class="card toolbar mb"><div class="search">${icon('search')}<input placeholder="Buscar candidatos..." data-q value="${esc(qCand)}"></div>${rech ? `<span class="pill bad">${rech} rechazados</span>` : ''}</div><div data-k></div><p class="muted" style="font-size:.85rem">Arrastrá las tarjetas entre columnas o hacé clic para ver el detalle.</p>`;
   const k = c.querySelector('[data-k]'); kanban(k);
   c.querySelector('[data-q]').oninput = (e) => { qCand = e.target.value; kanban(k); refrescarIconos(); };
   c.querySelector('[data-nuevo]').onclick = () => editarCandidato();
+  on(c, '[data-tab]', 'click', (b) => { tabReclu = b.dataset.tab; render(); });
 }
 
 // ---------- PERMISOS ----------
@@ -436,22 +503,47 @@ function permisos(c) {
 }
 
 // ---------- EVALUACIONES ----------
+// Modelos de planilla (cátedra Administración de los RR.HH., U3). Escala "cualitativa" = Malo/Regular/Bueno/Muy bueno.
+const MODELOS_EVAL = {
+  general: { nombre: 'Competencias generales', escala: 'num', factores: [['tecnicas', 'Habilidades técnicas', ''], ['blandas', 'Habilidades blandas', ''], ['liderazgo', 'Liderazgo', ''], ['equipo', 'Trabajo en equipo', '']] },
+  A: { nombre: 'Modelo A · Planilla de evaluación de desempeño', escala: 'cualitativa', factores: [['responsabilidad', 'Responsabilidad', 'Puntualidad y asistencia'], ['conocimientos', 'Conocimientos', 'Capacitación y experiencia'], ['productividad', 'Productividad', 'Calidad del trabajo realizado'], ['cuidado_personal', 'Cuidado personal', 'Presencia, aseo, vestimenta'], ['trabajo_grupo', 'Trabajo en grupo', 'Disposición para el trabajo en equipo']] },
+  B: { nombre: 'Modelo B · Evaluación de desempeño (1 a 10)', escala: 'num', factores: [['aptitud', 'Aptitud', 'Conocimientos para desarrollar la tarea'], ['flexibilidad', 'Flexibilidad', 'Capacidad para adaptarse a los cambios'], ['responsabilidad_b', 'Responsabilidad', 'Compromiso con las tareas realizadas'], ['comunicacion', 'Comunicación', 'Capacidad para expresarse y comprender ideas en forma clara'], ['autocontrol', 'Autocontrol', 'Habilidad para mantener el equilibrio en situaciones de tensión'], ['iniciativa', 'Iniciativa', 'Capacidad de proponer y proyectar nuevas acciones'], ['cooperacion', 'Cooperación', 'Predisposición al trabajo en equipo']] },
+};
+const ESCALA_A = [['', '—'], ['2.5', 'Malo'], ['5', 'Regular'], ['7.5', 'Bueno'], ['10', 'Muy bueno']];
+const etiquetaA = (n) => ESCALA_A.find(([v]) => Number(v) === Number(n))?.[1] || '—';
+// Escala de resultado del Modelo B: 1-3 bajo, 4-5 regular, 6-7 bueno, 8-9 muy bueno, 10 superior
+const resultadoEval = (n) => n === null || n === undefined || n === '' ? '' : n < 4 ? 'Bajo desempeño' : n < 6 ? 'Regular' : n < 8 ? 'Bueno' : n < 10 ? 'Muy bueno' : 'Superior';
+const claseResultado = (n) => n < 4 ? 'bad' : n < 6 ? 'warn' : n < 8 ? 'info' : 'ok';
 let qEval = '';
 async function editarEvaluacion(v = null, dep = null) {
   const opts = [['', '— Seleccionar —'], ...db.where('empleados', (e) => !dep || e.departamento === dep).map((e) => [e.id, e.nombre_completo])];
   const esNueva = !v || v._nuevo;
-  const r = await formulario({ titulo: esNueva ? 'Nueva evaluación' : 'Editar evaluación', ancho: true, valores: v || { evaluador: sesion.usuario.nombre, fecha: hoyISO(), estado: 'pendiente' }, campos: [
-    { k: 'empleado_id', label: 'Empleado', type: 'select', options: opts, req: true }, { k: 'evaluador', label: 'Evaluador', req: true },
+  let modelo = v?.modelo || (esNueva ? null : 'general');
+  if (!modelo) {
+    const m = await formulario({ titulo: 'Nueva evaluación · elegir planilla', campos: [{ k: 'modelo', label: 'Modelo de planilla', type: 'select', options: Object.entries(MODELOS_EVAL).map(([k, x]) => [k, x.nombre]), def: 'B', full: true },
+      { sec: 'Modelo A: 5 aptitudes con escala Malo / Regular / Bueno / Muy bueno. Modelo B: 7 factores calificados de 1 a 10 con resultado (Bajo desempeño, Regular, Bueno, Muy bueno, Superior).', color: 't' }], guardar: 'Continuar' });
+    if (!m) return; modelo = m.modelo;
+  }
+  const M = MODELOS_EVAL[modelo] || MODELOS_EVAL.general;
+  const factores = M.factores.map(([k, l, d]) => M.escala === 'cualitativa'
+    ? { k, label: `${l}${d ? ' · ' + d : ''}`, type: 'select', options: ESCALA_A }
+    : { k, label: `${l}${d ? ' · ' + d : ''}`, type: 'number', min: modelo === 'B' ? 1 : 0, max: 10, step: 0.5 });
+  const vals = v ? { ...v } : { evaluador: sesion.usuario.nombre, fecha: hoyISO(), estado: 'pendiente' };
+  if (M.escala === 'cualitativa') M.factores.forEach(([k]) => { if (vals[k] !== undefined && vals[k] !== null) vals[k] = String(vals[k]); });
+  const r = await formulario({ titulo: `${esNueva ? 'Nueva evaluación' : 'Editar evaluación'} · ${M.nombre}`, ancho: true, valores: vals, campos: [
+    { k: 'empleado_id', label: 'Nombre del empleado', type: 'select', options: opts, req: true }, { k: 'evaluador', label: 'Quien realiza la evaluación', req: true },
     { k: 'fecha', label: 'Fecha', type: 'date' }, { k: 'periodo', label: 'Período (ej. Q1 2026)', req: true },
-    { sec: 'Puntuaciones (0 a 10)', color: 't' },
-    { k: 'tecnicas', label: 'Habilidades técnicas', type: 'number', min: 0, max: 10, step: 0.5 }, { k: 'blandas', label: 'Habilidades blandas', type: 'number', min: 0, max: 10, step: 0.5 },
-    { k: 'liderazgo', label: 'Liderazgo', type: 'number', min: 0, max: 10, step: 0.5 }, { k: 'equipo', label: 'Trabajo en equipo', type: 'number', min: 0, max: 10, step: 0.5 },
+    { sec: M.escala === 'cualitativa' ? 'Aptitudes (Malo · Regular · Bueno · Muy bueno)' : modelo === 'B' ? 'Factores (calificación de 1 a 10)' : 'Puntuaciones (0 a 10)', color: 't' },
+    ...factores,
     { k: 'general', label: 'Puntuación general (vacío = promedio)', type: 'number', min: 0, max: 10, step: 0.1 },
     { k: 'estado', label: 'Estado', type: 'select', options: ['pendiente', 'completada'] },
-    { k: 'fortalezas', label: 'Fortalezas', type: 'textarea', full: true }, { k: 'mejoras', label: 'Áreas a mejorar', type: 'textarea', full: true },
-    { k: 'plan', label: 'Plan de desarrollo', type: 'textarea', full: true }] });
+    { k: 'fortalezas', label: 'Fortalezas del empleado', type: 'textarea', full: true }, { k: 'mejoras', label: modelo === 'A' ? 'Debilidades del empleado' : 'Aspectos a mejorar', type: 'textarea', full: true },
+    { k: 'capacitacion_nec', label: 'Necesidades de capacitación', type: 'textarea', full: true },
+    { k: 'plan', label: modelo === 'A' ? 'Comentarios' : 'Plan de desarrollo / conclusión', type: 'textarea', full: true }] });
   if (!r) return;
-  const notas = ['tecnicas', 'blandas', 'liderazgo', 'equipo'].map((k) => r[k]).filter((x) => x !== null);
+  r.modelo = modelo;
+  if (M.escala === 'cualitativa') M.factores.forEach(([k]) => { r[k] = r[k] === '' ? null : Number(r[k]); });
+  const notas = M.factores.map(([k]) => r[k]).filter((x) => x !== null && x !== undefined && !isNaN(x));
   if (r.general === null && notas.length) r.general = Math.round((notas.reduce((a, b) => a + b, 0) / notas.length) * 10) / 10;
   r.empleado = nombreEmp(r.empleado_id);
   esNueva ? db.create('evaluaciones', r) : db.update('evaluaciones', v.id, r);
@@ -463,14 +555,38 @@ function listaEvaluaciones(c, dep = null) {
   const q = qEval.toLowerCase();
   const evs = db.where('evaluaciones', (v) => (!dep || db.get('empleados', v.empleado_id)?.departamento === dep) && (!q || (v.empleado || '').toLowerCase().includes(q))).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   c.innerHTML = evs.length ? evs.map((v) => `<div class="card card-pad mb"><div class="row between"><div class="row"><b style="font-size:1.1rem">${esc(v.empleado)}</b>${estadoPill(v.estado)}</div><div class="row"><button class="btn sm btn-icon" data-ver="${v.id}" title="Ver">${icon('eye')}</button><button class="btn sm btn-icon" data-edit="${v.id}">${icon('pencil')}</button><button class="btn sm btn-icon danger" data-del="${v.id}">${icon('trash-2')}</button></div></div>
-    <div class="grid g4" style="margin-top:.8rem"><div><small class="muted">Evaluador</small><div><b>${esc(v.evaluador)}</b></div></div><div><small class="muted">Fecha</small><div><b>${fecha(v.fecha)}</b></div></div><div><small class="muted">Período</small><div><b>${esc(v.periodo)}</b></div></div><div><small class="muted">Puntuación General</small><div class="score">${v.general ?? '—'}/10</div></div></div></div>`).join('') : `<div class="card">${vacio('No hay evaluaciones', 'award')}</div>`;
+    <div class="grid g4" style="margin-top:.8rem"><div><small class="muted">Evaluador</small><div><b>${esc(v.evaluador)}</b></div></div><div><small class="muted">Fecha</small><div><b>${fecha(v.fecha)}</b></div></div><div><small class="muted">Período</small><div><b>${esc(v.periodo)}</b></div></div><div><small class="muted">Puntuación General</small><div class="score">${v.general ?? '—'}/10</div>${v.general != null ? `<span class="pill ${claseResultado(v.general)}">${resultadoEval(v.general)}</span>` : ''}</div></div><small class="muted">${esc((MODELOS_EVAL[v.modelo] || MODELOS_EVAL.general).nombre)}</small></div>`).join('') : `<div class="card">${vacio('No hay evaluaciones', 'award')}</div>`;
   on(c, '[data-edit]', 'click', (b) => editarEvaluacion(db.get('evaluaciones', b.dataset.edit), dep));
   on(c, '[data-del]', 'click', async (b) => { if (await confirmar('¿Eliminar esta evaluación?')) { db.remove('evaluaciones', b.dataset.del); render(); } });
   on(c, '[data-ver]', 'click', (b) => { const v = db.get('evaluaciones', b.dataset.ver); verModal(`Evaluación · ${v.empleado}`, detalleEvaluacion(v)); });
   refrescarIconos();
 }
-const detalleEvaluacion = (v) => `<div class="grid g4 mb">${[['Técnicas', v.tecnicas], ['Blandas', v.blandas], ['Liderazgo', v.liderazgo], ['Equipo', v.equipo]].map(([l, n]) => `<div class="card card-pad"><small class="muted">${l}</small><div class="score">${n ?? '—'}</div></div>`).join('')}</div>
-  <p><b>Fortalezas:</b> ${esc(v.fortalezas) || '—'}</p><p><b>Áreas a mejorar:</b> ${esc(v.mejoras) || '—'}</p><p><b>Plan de desarrollo:</b> ${esc(v.plan) || '—'}</p>`;
+function planillaEvaluacion(v) {
+  const M = MODELOS_EVAL[v.modelo] || MODELOS_EVAL.general; const e = db.get('empleados', v.empleado_id);
+  const cual = M.escala === 'cualitativa';
+  return `<h2 style="margin:0 0 .3rem">${esc(M.nombre)}</h2>
+    <table><tr><td><b>Fecha:</b> ${fecha(v.fecha)}</td><td><b>Período:</b> ${esc(v.periodo)}</td></tr><tr><td><b>Nombre del empleado:</b> ${esc(v.empleado)}</td><td><b>Cargo desempeñado:</b> ${esc(e?.puesto || '')}</td></tr><tr><td colspan="2"><b>Nombre del que realiza la evaluación:</b> ${esc(v.evaluador)}</td></tr></table>
+    <table style="margin-top:.8rem"><tr><th>${cual ? 'Aptitudes' : 'Factor'}</th><th>${cual ? 'Características' : 'Definición'}</th>${cual ? ESCALA_A.slice(1).map(([, l]) => `<th style="text-align:center">${l}</th>`).join('') : '<th style="text-align:center">Calificación</th>'}</tr>
+    ${M.factores.map(([k, l, d]) => `<tr><td><b>${esc(l)}</b></td><td>${esc(d)}</td>${cual ? ESCALA_A.slice(1).map(([val]) => `<td style="text-align:center">${Number(v[k]) === Number(val) ? '✔' : ''}</td>`).join('') : `<td style="text-align:center"><b>${v[k] ?? '—'}</b></td>`}</tr>`).join('')}
+    <tr><td colspan="2"><b>Resultado de la evaluación</b></td><td colspan="${cual ? 4 : 1}" style="text-align:center"><b>${v.general ?? '—'}/10 · ${resultadoEval(v.general) || '—'}</b></td></tr></table>
+    ${!cual && v.modelo === 'B' ? '<p style="font-size:.8rem;color:#666">Escala: Bajo desempeño 1 a 3 · Regular 4 a 5 · Bueno 6 a 7 · Muy bueno 8 a 9 · Superior 10</p>' : ''}
+    <p><b>Fortalezas del empleado:</b> ${esc(v.fortalezas) || '—'}</p><p><b>${v.modelo === 'A' ? 'Debilidades del empleado' : 'Aspectos a mejorar'}:</b> ${esc(v.mejoras) || '—'}</p>
+    <p><b>Necesidades de capacitación:</b> ${esc(v.capacitacion_nec) || '—'}</p><p><b>${v.modelo === 'A' ? 'Comentarios' : 'Plan de desarrollo / conclusión'}:</b> ${esc(v.plan) || '—'}</p>
+    <div style="display:flex;justify-content:space-around;margin-top:3rem;text-align:center"><div style="border-top:1px solid #999;padding-top:.3rem;width:40%">Firma del evaluador</div><div style="border-top:1px solid #999;padding-top:.3rem;width:40%">Firma del empleado</div></div>`;
+}
+function imprimirHTML(titulo, html) {
+  const w = window.open('', '_blank'); if (!w) return toast('El navegador bloqueó la ventana de impresión');
+  w.document.write(`<html><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111;font-size:13px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f1f5f9}h1,h2,h3{margin:.8rem 0 .4rem}.muted{color:#666}.pill{display:none}</style></head><body>${html}</body></html>`);
+  w.document.close(); w.focus(); w.print();
+}
+function detalleEvaluacion(v) {
+  const M = MODELOS_EVAL[v.modelo] || MODELOS_EVAL.general; const cual = M.escala === 'cualitativa';
+  return `<div class="row between mb"><span class="pill violet">${esc(M.nombre)}</span>${v.general != null ? `<span class="pill ${claseResultado(v.general)}">${v.general}/10 · ${resultadoEval(v.general)}</span>` : ''}</div>
+  <div class="grid g4 mb">${M.factores.map(([k, l]) => `<div class="card card-pad"><small class="muted">${esc(l)}</small><div class="score" style="${cual ? 'font-size:1.1rem' : ''}">${cual ? etiquetaA(v[k]) : v[k] ?? '—'}</div></div>`).join('')}</div>
+  <p><b>Fortalezas:</b> ${esc(v.fortalezas) || '—'}</p><p><b>${v.modelo === 'A' ? 'Debilidades' : 'Aspectos a mejorar'}:</b> ${esc(v.mejoras) || '—'}</p>${v.capacitacion_nec ? `<p><b>Necesidades de capacitación:</b> ${esc(v.capacitacion_nec)}</p>` : ''}<p><b>${v.modelo === 'A' ? 'Comentarios' : 'Plan de desarrollo'}:</b> ${esc(v.plan) || '—'}</p>
+  <div class="row" style="justify-content:flex-end"><button class="btn" data-print-eval="${v.id}">${icon('printer')} Imprimir planilla</button></div>`;
+}
+document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-print-eval]'); if (b) { const v = db.get('evaluaciones', b.dataset.printEval); if (v) imprimirHTML(`Evaluación ${v.empleado}`, planillaEvaluacion(v)); } });
 function evaluaciones(c) {
   c.innerHTML = header('Evaluaciones de Desempeño', 'Gestiona las evaluaciones de tu equipo', `<button class="btn primary" data-nuevo>${icon('plus')} Nueva Evaluación</button>`) +
     `<div class="card toolbar mb"><div class="search">${icon('search')}<input placeholder="Buscar por empleado..." data-q value="${esc(qEval)}"></div></div><div data-l></div>`;
@@ -522,10 +638,40 @@ async function editarCapacitacion(x = null) {
     { k: 'modalidad', label: 'Modalidad', type: 'select', options: ['Presencial', 'Virtual', 'Híbrido'] },
     { k: 'estado', label: 'Estado', type: 'select', options: ['planificado', 'en curso', 'finalizado', 'cancelado'] },
     { k: 'enlace', label: 'Enlace al aula / portal (opcional)', type: 'url' },
-    { k: 'objetivos', label: 'Objetivos del programa', type: 'textarea', full: true }] });
+    { k: 'lugar', label: 'Lugar' },
+    { sec: 'Propuesta de capacitación · Evaluación de necesidades', color: 'y' },
+    { k: 'diagnostico', label: 'Diagnóstico inicial', type: 'textarea', full: true },
+    { k: 'tecnicas_relev', label: 'Técnicas utilizadas para relevar necesidades', type: 'textarea', full: true, placeholder: 'Entrevistas a supervisores, encuesta anónima, evaluación de desempeño...' },
+    { k: 'necesidades', label: 'Necesidades de formación detectadas', type: 'textarea', full: true },
+    { sec: 'Definición de objetivos', color: 'y' },
+    { k: 'objetivos', label: 'Objetivo general', type: 'textarea', full: true },
+    { k: 'objetivos_esp', label: 'Objetivos específicos (medibles)', type: 'textarea', full: true },
+    { sec: 'Estructura del programa', color: 'y' },
+    { k: 'encuentros', label: 'Cantidad de encuentros' }, { k: 'distribucion', label: 'Distribución horaria' },
+    { k: 'destinatarios', label: 'Destinatarios', full: true },
+    { k: 'contenidos', label: 'Contenidos (por encuentro)', type: 'textarea', full: true },
+    { k: 'metodologia', label: 'Metodología', type: 'textarea', full: true },
+    { k: 'tecnicas', label: 'Técnicas y recursos', type: 'textarea', full: true },
+    { sec: 'Evaluación del proceso', color: 'y' },
+    { k: 'eval_inicio', label: 'Al inicio', type: 'textarea' }, { k: 'eval_desarrollo', label: 'Durante el desarrollo', type: 'textarea' },
+    { k: 'eval_cierre', label: 'Al cierre', type: 'textarea' }, { k: 'eval_satisfaccion', label: 'Satisfacción de participantes', type: 'textarea' },
+    { k: 'instructor_cv', label: 'Formación del responsable / docente', full: true }] });
   if (!r) return;
   x ? db.update('capacitaciones', x.id, r) : db.create('capacitaciones', { ...r, inscriptos: [] });
   toast('Programa guardado'); render();
+}
+function propuestaCapacitacion(x) {
+  const emp = db.list('empresa')[0] || {};
+  const fila = (l, v) => v ? `<tr><th style="width:30%">${esc(l)}</th><td style="white-space:pre-wrap">${esc(v)}</td></tr>` : '';
+  const bloque = (t, filas) => { const f = filas.join(''); return f ? `<h3>${esc(t)}</h3><table>${f}</table>` : ''; };
+  const html = [
+    bloque('Evaluación de necesidades', [fila('Diagnóstico inicial', x.diagnostico), fila('Técnicas utilizadas', x.tecnicas_relev), fila('Necesidades de formación', x.necesidades)]),
+    bloque('Definición de objetivos', [fila('Objetivo general', x.objetivos), fila('Objetivos específicos', x.objetivos_esp)]),
+    bloque('Estructura general del programa', [fila('Cantidad de encuentros', x.encuentros), fila('Duración total', x.horas ? x.horas + ' horas' : ''), fila('Distribución horaria', x.distribucion), fila('Fechas', [fecha(x.inicio), x.fin ? fecha(x.fin) : ''].filter((f) => f && f !== '—').join(' → ')), fila('Modalidad', x.modalidad), fila('Lugar', x.lugar), fila('Destinatarios', x.destinatarios || x.publico), fila('Contenidos', x.contenidos), fila('Metodología', x.metodologia), fila('Técnicas', x.tecnicas)]),
+    bloque('Evaluación del proceso', [fila('Inicio', x.eval_inicio), fila('Desarrollo', x.eval_desarrollo), fila('Cierre', x.eval_cierre), fila('Satisfacción', x.eval_satisfaccion)]),
+    bloque('Docente', [fila('Responsable', x.instructor), fila('Formación', x.instructor_cv)]),
+  ].join('');
+  return `<div style="text-align:center"><b style="font-size:1.1rem">${esc(emp.nombre || 'WorkNova')}</b><div class="muted">Departamento de Recursos Humanos · Propuesta de capacitación</div><h2 style="margin:.5rem 0">${esc(x.titulo)}</h2></div>${x.descripcion ? `<p>${esc(x.descripcion)}</p>` : ''}${html || vacio('Todavía no se cargó la propuesta. Editá el programa para completar diagnóstico, objetivos, estructura y evaluación.', 'file-text')}`;
 }
 function capacitacion(c) {
   const adm = sesion.esGestor; const emp = sesion.empleado;
@@ -540,12 +686,14 @@ function capacitacion(c) {
         <small class="muted">${(x.inscriptos || []).length} inscriptos</small>
         <div class="row" style="margin-top:auto">${x.enlace ? `<a class="btn sm primary" href="${esc(x.enlace)}" target="_blank" rel="noopener">${icon('external-link')} Portal de capacitación</a>` : ''}
           ${emp ? `<button class="btn sm" data-ins="${x.id}">${ins ? icon('circle-check') + ' Inscripto' : icon('user-plus') + ' Inscribirme'}</button>` : ''}
+          <button class="btn sm btn-icon" data-propuesta="${x.id}" title="Ver propuesta">${icon('file-text')}</button>
           ${adm ? `<button class="btn sm btn-icon" data-inscriptos="${x.id}" title="Inscriptos">${icon('list')}</button><button class="btn sm btn-icon" data-edit="${x.id}">${icon('pencil')}</button><button class="btn sm btn-icon danger" data-del="${x.id}">${icon('trash-2')}</button>` : ''}</div></div>`;
     }).join('')}</div>` : `<div class="card">${vacio('No hay programas de capacitación', 'graduation-cap')}</div>`);
   c.querySelector('[data-nuevo]')?.addEventListener('click', () => editarCapacitacion());
   on(c, '[data-edit]', 'click', (b) => editarCapacitacion(db.get('capacitaciones', b.dataset.edit)));
   on(c, '[data-del]', 'click', async (b) => { if (await confirmar('¿Eliminar este programa?')) { db.remove('capacitaciones', b.dataset.del); render(); } });
   on(c, '[data-ins]', 'click', (b) => { const x = db.get('capacitaciones', b.dataset.ins); const s = new Set(x.inscriptos || []); s.has(emp.id) ? s.delete(emp.id) : s.add(emp.id); db.update('capacitaciones', x.id, { inscriptos: [...s] }); render(); });
+  on(c, '[data-propuesta]', 'click', (b) => { const x = db.get('capacitaciones', b.dataset.propuesta); const m = verModal(`Propuesta de capacitación · ${x.titulo}`, `<div data-doc>${propuestaCapacitacion(x)}</div><div class="row" style="justify-content:flex-end;margin-top:1rem"><button class="btn primary" data-pr>${icon('printer')} Imprimir / PDF</button></div>`); m.querySelector('[data-pr]').onclick = () => imprimirHTML(`Propuesta ${x.titulo}`, m.querySelector('[data-doc]').innerHTML); });
   on(c, '[data-inscriptos]', 'click', (b) => { const x = db.get('capacitaciones', b.dataset.inscriptos); verModal(`Inscriptos · ${x.titulo}`, (x.inscriptos || []).map((id) => `<div class="list-row"><span class="avatar">${inicial(nombreEmp(id))}</span><div class="grow">${esc(nombreEmp(id) || 'Empleado eliminado')}</div></div>`).join('') || vacio('Nadie inscripto todavía'), false); });
 }
 
@@ -1227,6 +1375,7 @@ function reportes(c) {
       <div class="card card-pad"><h3>Dotación por departamento</h3>${hbars(porDep((l) => l.length)) || vacio('Sin datos')}</div>
       <div class="card card-pad"><h3>Costo salarial mensual por departamento</h3>${hbars(porDep((l) => l.reduce((a, e) => a + (Number(e.salario) || 0), 0)), plata) || vacio('Sin datos')}</div>
       <div class="card card-pad"><h3>Desempeño promedio por departamento</h3>${hbars(porDep(promDes), (n) => n + '/10') || vacio('Sin datos')}</div>
+      <div class="card card-pad"><h3>Bajas por motivo</h3>${(() => { const m = {}; todos.filter((e) => e.estado === 'inactivo').forEach((e) => { const k = e.baja_motivo || 'Sin motivo registrado'; m[k] = (m[k] || 0) + 1; }); return Object.keys(m).length ? hbars(Object.entries(m).sort((a, b) => b[1] - a[1])) : vacio('No hay bajas registradas'); })()}</div>
       <div class="card card-pad"><h3>Días de ausencia ${anio} por tipo</h3>${Object.keys(porTipo).length ? hbars(Object.entries(porTipo).sort((a, b) => b[1] - a[1]), (n) => n + ' d') : vacio('Sin ausencias aprobadas este año')}</div>
     </div>
     <div class="grid g3 mb">${statTxt('Horas trabajadas (mes)', fmtHoras(horasMes), 'clock', 't-blue')}${statTxt('Horas de capacitación', horasCap + ' h', 'graduation-cap', 't-violet')}${statTxt('Candidatos contratados', `${contratados} de ${cand.length}`, 'briefcase', 't-green')}</div>
@@ -1264,5 +1413,74 @@ function auditoria(c) {
   pintar();
 }
 
+// ---------- AUDITORÍA DE RR.HH. (cuestionario U3) ----------
+const CUESTIONARIO_AUDITORIA = [
+  ['Generalidades del Dpto. de RR.HH.', ['¿Existe en la empresa un depto. de RR.HH. con funciones definidas?', '¿Cuáles son los objetivos del departamento?', '¿El personal del depto. se encuentra capacitado?', '¿Cuáles son algunos problemas o dificultades por los que atraviesa?', '¿El depto. de RR.HH. lleva adelante un proceso de gestión integral?']],
+  ['Planificación de Personal', ['¿Cuáles son los objetivos del depto.?', '¿Analiza la oferta y demanda de personal?', '¿Los puestos están analizados y descriptos?', '¿Cuenta con el inventario de RR.HH.?', '¿Cuenta con el cuadro de contrataciones?']],
+  ['Búsqueda de Personal', ['¿Existe un plan de búsqueda?', '¿Qué medios y canales de búsqueda se utilizan?', '¿Cómo se confecciona el perfil de búsqueda?', '¿Existe la solicitud de empleo?', '¿Cómo se clasifican los CV?', '¿Qué políticas tienen respecto de las búsquedas internas y externas?']],
+  ['Selección de Personal', ['¿Cómo selecciona personal en función de las categorías de empleados?', '¿Cuáles son los puestos más difíciles de cubrir?', '¿Cómo se organizan las secuencias de selección?', '¿Quiénes son los encargados de realizar las entrevistas laborales?', '¿Qué tipos de pruebas de idoneidad se instrumentan?', '¿Se utilizan dinámicas de grupo dentro del proceso?']],
+  ['Inducción de Personal', ['¿Cómo se lleva a cabo el proceso?', '¿Qué contenidos se dictan en el programa de inducción?', '¿Quiénes son los encargados de conducir el programa?', '¿Qué puestos son los que requieren una inducción pormenorizada?']],
+  ['Capacitación y Desarrollo', ['¿Cuenta con un programa de capacitación?', '¿Quiénes son los encargados de relevar las necesidades de capacitación?', '¿Se evalúa la efectividad del programa?', '¿Quiénes dictan los cursos de capacitación?', '¿Qué técnicas de capacitación se utilizan?']],
+  ['Evaluación del Desempeño', ['¿Se evalúa el desempeño de los empleados?', '¿Qué aspectos se evalúan?', '¿Quiénes son los encargados de llevar adelante el proceso?', '¿Los empleados obtienen algún premio por el buen desempeño?', '¿Cuál es el rol del jefe en el proceso?']],
+  ['Control de Personal', ['¿Cómo se controla el ausentismo?', '¿Qué factores hacen que aumente o disminuya?', '¿Se controlan los horarios de trabajo?', '¿Se controla la rotación de personal?', '¿El jefe controla si el empleado logró los objetivos?']],
+];
+const VALORACION = [['', 'Sin evaluar'], ['si', 'Sí / Adecuado'], ['parcial', 'Parcial'], ['no', 'No / Ausente'], ['na', 'No aplica']];
+const claveP = (s, i) => `${s}-${i}`;
+function resumenAuditoria(a, filtroSec = null) {
+  let total = 0, resp = 0, pts = 0, val = 0;
+  CUESTIONARIO_AUDITORIA.forEach(([, qs], s) => { if (filtroSec !== null && s !== filtroSec) return; qs.forEach((_, i) => { total++; const x = a.respuestas?.[claveP(s, i)] || {}; if (x.texto || x.valor) resp++; if (x.valor && x.valor !== 'na') { val++; pts += x.valor === 'si' ? 1 : x.valor === 'parcial' ? 0.5 : 0; } }); });
+  return { total, resp, pct: val ? Math.round((pts / val) * 100) : null };
+}
+async function nuevaAuditoria(x = null) {
+  const emp = sesion.empleado;
+  const r = await formulario({ titulo: x ? 'Datos de la auditoría' : 'Nueva auditoría de RR.HH.', valores: x || { titulo: `Auditoría de RR.HH. ${new Date().getFullYear()}`, organizacion: db.list('empresa')[0]?.nombre || '', responsable: sesion.usuario.nombre, cargo: emp?.puesto || '', inicio: hoyISO() }, campos: [
+    { k: 'titulo', label: 'Título', req: true, full: true }, { k: 'organizacion', label: 'Organización auditada', req: true, placeholder: 'Propia o cliente de consultoría' },
+    { k: 'responsable', label: 'Responsable', req: true }, { k: 'cargo', label: 'Cargo' },
+    { k: 'inicio', label: 'Fecha de inicio', type: 'date' }, { k: 'fin', label: 'Fecha de finalización', type: 'date' }] });
+  if (!r) return;
+  if (x) { db.update('auditorias', x.id, r); render(); return; }
+  const n = db.create('auditorias', { ...r, respuestas: {}, conclusiones: '' }); ir('auditoriarrhh/' + n.id);
+}
+function informeAuditoria(a) {
+  const res = resumenAuditoria(a);
+  return `<h2 style="margin:0">Cuestionario de auditoría de RR.HH.</h2><p><b>${esc(a.titulo)}</b> · ${esc(a.organizacion)}</p>
+    <table><tr><td><b>Responsable:</b> ${esc(a.responsable)}</td><td><b>Cargo:</b> ${esc(a.cargo)}</td></tr><tr><td><b>Fecha de inicio:</b> ${fecha(a.inicio)}</td><td><b>Fecha de finalización:</b> ${fecha(a.fin)}</td></tr><tr><td colspan="2"><b>Cumplimiento general:</b> ${res.pct ?? '—'}% · ${res.resp} de ${res.total} preguntas respondidas</td></tr></table>
+    ${CUESTIONARIO_AUDITORIA.map(([sec, qs], s) => { const rs = resumenAuditoria(a, s); return `<h3>${esc(sec)} <small class="muted">(${rs.pct ?? '—'}%)</small></h3><table><tr><th style="width:42%">Pregunta</th><th style="width:14%">Valoración</th><th>Resultado</th></tr>${qs.map((q, i) => { const x = a.respuestas?.[claveP(s, i)] || {}; return `<tr><td>${esc(q)}</td><td>${esc(VALORACION.find(([k]) => k === (x.valor || ''))?.[1] || '')}</td><td style="white-space:pre-wrap">${esc(x.texto || '')}</td></tr>`; }).join('')}</table>`; }).join('')}
+    ${a.conclusiones ? `<h3>Conclusiones y recomendaciones</h3><p style="white-space:pre-wrap">${esc(a.conclusiones)}</p>` : ''}`;
+}
+function auditoriarrhh(c, [id]) {
+  if (id) {
+    const a = db.get('auditorias', id);
+    if (!a) { c.innerHTML = vacio('Auditoría no encontrada'); return; }
+    const res = resumenAuditoria(a);
+    c.innerHTML = `<a href="#/auditoriarrhh" class="btn sm mb">${icon('arrow-left')} Volver a auditorías</a>` + header(a.titulo, `${a.organizacion} · Responsable: ${a.responsable}${a.cargo ? ' (' + a.cargo + ')' : ''}`, `<button class="btn" data-datos>${icon('pencil')} Datos</button><button class="btn" data-csv>${icon('file-spreadsheet')} Excel</button><button class="btn primary" data-print>${icon('printer')} Informe / PDF</button>`) + `
+      <div class="grid g3 mb">${statTxt('Preguntas respondidas', `${res.resp} / ${res.total}`, 'list-checks', 't-blue')}${statTxt('Cumplimiento', res.pct === null ? '—' : res.pct + '%', 'gauge', res.pct === null ? 't-blue' : res.pct >= 70 ? 't-green' : res.pct >= 40 ? 't-amber' : 't-red')}${statTxt('Período', `${fecha(a.inicio)}${a.fin ? ' → ' + fecha(a.fin) : ''}`, 'calendar', 't-violet')}</div>
+      <p class="muted" style="font-size:.85rem">Cada respuesta se guarda sola al salir del campo. La valoración (Sí / Parcial / No) calcula el porcentaje de cumplimiento; "No aplica" no cuenta.</p>
+      ${CUESTIONARIO_AUDITORIA.map(([sec, qs], s) => { const rs = resumenAuditoria(a, s); return `<div class="card card-pad mb"><div class="row between"><h3 style="margin:0">${s + 1}. ${esc(sec)}</h3><span class="pill ${rs.pct === null ? '' : rs.pct >= 70 ? 'ok' : rs.pct >= 40 ? 'warn' : 'bad'}">${rs.pct === null ? 'sin valorar' : rs.pct + '%'}</span></div>
+        ${qs.map((q, i) => { const k = claveP(s, i); const x = a.respuestas?.[k] || {}; return `<div class="aud-q"><div class="aud-p">${esc(q)}</div><div class="aud-r"><select data-val="${k}">${VALORACION.map(([v, l]) => `<option value="${v}" ${(x.valor || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><textarea data-txt="${k}" rows="2" placeholder="Resultado / evidencia relevada">${esc(x.texto || '')}</textarea></div></div>`; }).join('')}</div>`; }).join('')}
+      <div class="card card-pad"><h3>Conclusiones y recomendaciones</h3><textarea data-concl rows="5" style="width:100%" placeholder="Fortalezas detectadas, debilidades y plan de mejora propuesto">${esc(a.conclusiones || '')}</textarea>
+        <div class="row" style="justify-content:flex-end;margin-top:.6rem"><button class="btn ok" data-fin>${icon('flag')} Marcar como finalizada hoy</button></div></div>`;
+    const guardar = (k, campo, valor) => { const cur = db.get('auditorias', id); const resp = { ...(cur.respuestas || {}) }; resp[k] = { ...(resp[k] || {}), [campo]: valor }; db.update('auditorias', id, { respuestas: resp }); };
+    on(c, '[data-val]', 'change', (el) => { guardar(el.dataset.val, 'valor', el.value); render(); });
+    on(c, '[data-txt]', 'change', (el) => { guardar(el.dataset.txt, 'texto', el.value.trim()); toast('Guardado'); });
+    c.querySelector('[data-concl]').onchange = (e) => { db.update('auditorias', id, { conclusiones: e.target.value.trim() }); toast('Guardado'); };
+    c.querySelector('[data-fin]').onclick = () => { db.update('auditorias', id, { fin: hoyISO(), estado: 'finalizada' }); toast('Auditoría finalizada'); render(); };
+    c.querySelector('[data-datos]').onclick = () => nuevaAuditoria(a);
+    c.querySelector('[data-print]').onclick = () => imprimirHTML(a.titulo, informeAuditoria(db.get('auditorias', id)));
+    c.querySelector('[data-csv]').onclick = () => { const x = db.get('auditorias', id); descargarCSV('auditoria-rrhh', ['Sección', 'Pregunta', 'Valoración', 'Resultado'], CUESTIONARIO_AUDITORIA.flatMap(([sec, qs], s) => qs.map((q, i) => { const r = x.respuestas?.[claveP(s, i)] || {}; return [sec, q, VALORACION.find(([k]) => k === (r.valor || ''))?.[1] || '', r.texto || '']; }))); };
+    return;
+  }
+  const as = db.list('auditorias').sort((x, y) => (y.inicio || '').localeCompare(x.inicio || ''));
+  c.innerHTML = header('Auditoría de RR.HH.', 'Cuestionario de auditoría del área: 8 secciones y 41 preguntas', `<button class="btn primary" data-nueva>${icon('plus')} Nueva auditoría</button>`) +
+    (as.length ? `<div class="grid g2">${as.map((a) => { const r = resumenAuditoria(a); return `<div class="card card-pad"><div class="row between"><b style="font-size:1.1rem">${esc(a.titulo)}</b>${a.fin ? '<span class="pill ok">finalizada</span>' : '<span class="pill warn">en curso</span>'}</div>
+      <div class="muted" style="font-size:.9rem">${esc(a.organizacion)} · ${esc(a.responsable)} · ${fecha(a.inicio)}${a.fin ? ' → ' + fecha(a.fin) : ''}</div>
+      <div class="row" style="margin-top:.7rem"><div class="bar" style="flex:1"><i style="width:${Math.round((r.resp / r.total) * 100)}%"></i></div><small>${r.resp}/${r.total}</small></div>
+      <small class="muted">Cumplimiento: <b>${r.pct === null ? '—' : r.pct + '%'}</b></small>
+      <div class="row" style="margin-top:.8rem"><a class="btn sm primary" href="#/auditoriarrhh/${a.id}">${icon('clipboard-pen')} Abrir</a><button class="btn sm danger" data-del="${a.id}">${icon('trash-2')}</button></div></div>`; }).join('')}</div>`
+      : `<div class="card">${vacio('Todavía no hay auditorías. Creá una para relevar el funcionamiento del área de RR.HH. propia o de una empresa cliente.', 'clipboard-check')}</div>`);
+  c.querySelector('[data-nueva]').onclick = () => nuevaAuditoria();
+  on(c, '[data-del]', 'click', async (b) => { if (await confirmar('¿Eliminar esta auditoría y todas sus respuestas?')) { db.remove('auditorias', b.dataset.del); render(); } });
+}
+
 const area = (c) => portal(c, [], 'depto');
-export const VISTAS = { area, dashboard, empleados, empleado, reclutamiento, permisos, evaluaciones, objetivos, capacitacion, documentos, aprobaciones, sucesion, empresa, usuarios, chat, portal, asistencia, calendario, organigrama, reportes, auditoria };
+export const VISTAS = { auditoriarrhh, area, dashboard, empleados, empleado, reclutamiento, permisos, evaluaciones, objetivos, capacitacion, documentos, aprobaciones, sucesion, empresa, usuarios, chat, portal, asistencia, calendario, organigrama, reportes, auditoria };

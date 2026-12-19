@@ -33,6 +33,13 @@ Resumen del área con presentes del día, alertas, próximas ausencias y cumplea
 - **Fechas en hora local:** antes, después de las 21 h el sistema tomaba el día siguiente (fichadas, vencimientos, ausentes de hoy).
 - Confirmaciones en ventana propia (en vez del cuadro del navegador) y las ventanas se cierran al cambiar de sección.
 
+## Novedades v5 (materiales de la cátedra)
+- **Evaluaciones con planillas Modelo A y Modelo B:** el Modelo A usa la escala Malo / Regular / Bueno / Muy bueno sobre 5 aptitudes. El Modelo B califica 7 factores de 1 a 10 y da el resultado (Bajo desempeño, Regular, Bueno, Muy bueno, Superior). Se suma el campo "Necesidades de capacitación" y la planilla se imprime con espacio para las firmas.
+- **Perfiles de puesto** (Reclutamiento → Perfiles de puesto): misión, funciones, competencias, estudios, idiomas, experiencia y canales de convocatoria, para imprimir. Vienen cargados Coordinador/a de Atención al Cliente y Coordinador/a de Formación y Desarrollo.
+- **Auditoría de RR.HH.** (Administración): el cuestionario completo, con 8 secciones y 41 preguntas. Cada pregunta lleva una valoración y el resultado, se calcula el % de cumplimiento por sección y se puede sacar el informe en PDF o Excel.
+- **Propuesta de capacitación:** cada programa guarda el diagnóstico, las técnicas de relevamiento, los objetivos general y específicos, la estructura, los contenidos, la metodología y la evaluación del proceso, e imprime la propuesta.
+- **Baja de empleados con motivo y fecha:** el legajo queda inactivo en lugar de borrarse. Reportes suma el gráfico "Bajas por motivo".
+
 ## Archivos
 - `index.html` — página de inicio
 - `sistema.html` — punto de entrada del sistema
