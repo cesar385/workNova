@@ -27,6 +27,12 @@ Se publica con GitHub Pages: la página de inicio (`index.html`) lleva con "Inic
 ## Portal Departamento (v3)
 Resumen del área con presentes del día, alertas, próximas ausencias y cumpleaños · Equipo con antigüedad, desempeño y matriz de habilidades · Asistencia semanal · Comunicados con confirmación de lectura · Chat del área integrado · Aprobaciones con aviso de superposición de ausencias y revisión de documentos · Inscripción del equipo a capacitaciones · Informe del área en Excel.
 
+## Novedades v4
+- **Saldo de vacaciones (LCT arts. 150 a 153):** 14, 21, 28 o 35 días corridos según antigüedad al 31/12; 1 día cada 20 trabajados si ingresó en la segunda mitad del año. Se puede fijar a mano por empleado (convenio). Se ve en Mi Portal y en la ficha, avisa si una solicitud supera el saldo, y en Permisos → "Saldos de vacaciones" hay una tabla exportable.
+- **Aguinaldo (SAC):** Empleados → Aguinaldo. Calcula el 50 % de la mejor remuneración bruta del semestre (recibos cargados o salario de la ficha), proporcional a los días trabajados, con vista previa antes de generar los recibos. El Dashboard avisa cuando falta liquidarlo. Liquidación simplificada: verificarla con el contador.
+- **Fechas en hora local:** antes, después de las 21 h el sistema tomaba el día siguiente (fichadas, vencimientos, ausentes de hoy).
+- Confirmaciones en ventana propia (en vez del cuadro del navegador) y las ventanas se cierran al cambiar de sección.
+
 ## Archivos
 - `index.html` — página de inicio
 - `sistema.html` — punto de entrada del sistema

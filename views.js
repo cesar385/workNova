@@ -1,5 +1,5 @@
 import { db, DEPARTAMENTOS, notificar, liquidar, APORTES, hashClave } from './db.js';
-import { esc, fecha, fechaHora, plata, inicial, icon, hoyISO, toast, formulario, confirmar, verModal, refrescarIconos, leerArchivo, sesion, ir, render, ROLES, nombreRol } from './app.js';
+import { esc, fecha, fechaHora, plata, inicial, icon, hoyISO, isoLocal, toast, formulario, confirmar, verModal, refrescarIconos, leerArchivo, sesion, ir, render, ROLES, nombreRol } from './app.js';
 
 // ---------- piezas comunes ----------
 const header = (t, s, acciones = '') => `<div class="ph"><div><h1>${esc(t)}</h1>${s ? `<p>${esc(s)}</p>` : ''}</div><div class="row">${acciones}</div></div>`;
@@ -38,6 +38,7 @@ const CAMPOS_LABORALES = [
   { k: 'tipo_contrato', label: 'Tipo de contrato', type: 'select', options: ['Contrato a tiempo indeterminado', 'Plazo fijo', 'Eventual', 'Pasantía', 'Monotributo / Locación de servicios'] },
   { k: 'fecha_ingreso', label: 'Fecha de ingreso', type: 'date' },
   { k: 'salario', label: 'Salario bruto mensual', type: 'number', min: 0 },
+  { k: 'vacaciones_dias', label: 'Días de vacaciones por año (vacío = según LCT)', type: 'number', min: 0, max: 60 },
   { k: 'desempeno', label: 'Puntuación de desempeño (0-10)', type: 'number', min: 0, max: 10, step: 0.1 },
   { k: 'estado', label: 'Estado', type: 'select', options: ['activo', 'licencia', 'inactivo'] },
   { k: 'jefe_id', label: 'Reporta a (organigrama)', type: 'select', options: [] }, { k: 'lugar_trabajo', label: 'Lugar de trabajo' }, { k: 'telefono_trabajo', label: 'Teléfono laboral' },
@@ -103,6 +104,10 @@ function dashboard(c) {
     usrPend && sesion.esAdmin && ['info', 'user-plus', `${usrPend} usuario${usrPend > 1 ? 's' : ''} pidiendo acceso`, 'usuarios'],
     evPend && ['info', 'award', `${evPend} evaluación${evPend > 1 ? 'es' : ''} pendiente${evPend > 1 ? 's' : ''}`, 'evaluaciones'],
     db.where('sucesion', (s) => s.riesgo === 'Alto' && !s.sucesor).length && ['bad', 'triangle-alert', `${db.where('sucesion', (s) => s.riesgo === 'Alto' && !s.sucesor).length} posición clave de riesgo alto sin sucesor`, 'sucesion'],
+    (() => { if (!sesion.esGestor) return null; const [a, m, d] = hoy.split('-').map(Number); if (!((m === 6 && d >= 15) || (m === 7 && d <= 10) || (m === 12 && d >= 10) || (m === 1 && d <= 10))) return null;
+      const anio = m === 1 ? a - 1 : a, sem = m === 6 || m === 7 ? 1 : 2; const p = periodoSAC(anio, sem);
+      const faltan = emps.filter((e) => Number(e.salario) > 0 && !db.where('recibos', (r) => r.empleado_id === e.id && r.periodo === p).length).length;
+      return faltan && ['warn', 'gift', `Falta liquidar el aguinaldo del ${sem}º semestre ${anio} a ${faltan} empleado${faltan > 1 ? 's' : ''} (vence el ${sem === 1 ? '30/6' : '18/12'})`, 'empleados']; })(),
     sesion.esAdmin && !ultimoRespaldo() && ['bad', 'database', 'Todavía no descargaste un respaldo de los datos', 'empresa'],
   ].filter(Boolean);
   c.innerHTML = header('Dashboard Ejecutivo', 'Resumen general de gestión de talento', `<span class="muted row">${icon('calendar')} ${hoyTxt}</span>`) + `
@@ -132,7 +137,7 @@ function dashboard(c) {
 // ---------- EMPLEADOS ----------
 let filtroEmp = { q: '', dep: '' };
 function empleados(c) {
-  c.innerHTML = header('Gestión de Empleados', 'Administra tu equipo de trabajo', `<button class="btn" data-csv>${icon('file-spreadsheet')} Exportar Excel</button><button class="btn" data-liq>${icon('receipt')} Liquidar mes</button><button class="btn primary" data-nuevo>${icon('plus')} Nuevo Empleado</button>`) + `
+  c.innerHTML = header('Gestión de Empleados', 'Administra tu equipo de trabajo', `<button class="btn" data-csv>${icon('file-spreadsheet')} Exportar Excel</button><button class="btn" data-liq>${icon('receipt')} Liquidar mes</button><button class="btn" data-sac>${icon('gift')} Aguinaldo</button><button class="btn primary" data-nuevo>${icon('plus')} Nuevo Empleado</button>`) + `
     <div class="card toolbar mb"><div class="search">${icon('search')}<input placeholder="Buscar por nombre o email..." data-q value="${esc(filtroEmp.q)}"></div>
       <select data-dep style="width:auto"><option value="">Todos los departamentos</option>${DEPARTAMENTOS.map((d) => `<option ${filtroEmp.dep === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
     <div class="grid g3" data-lista></div>`;
@@ -154,6 +159,7 @@ function empleados(c) {
   c.querySelector('[data-nuevo]').onclick = () => editarEmpleado();
   c.querySelector('[data-csv]').onclick = () => exportarEmpleados();
   c.querySelector('[data-liq]').onclick = () => liquidarMes();
+  c.querySelector('[data-sac]').onclick = () => liquidarSAC();
   pintar();
 }
 
@@ -176,10 +182,11 @@ function empleado(c, [id]) {
   c.innerHTML = `<a href="#/empleados" class="btn sm mb">${icon('arrow-left')} Volver a empleados</a>
     <div class="card card-pad mb row" style="gap:1.2rem"><span class="avatar lg">${inicial(e.nombre_completo)}</span><div class="grow" style="flex:1"><h1 style="margin:0;font-size:1.6rem">${esc(e.nombre_completo)}</h1><div class="muted">${esc(e.puesto)} · ${esc(e.departamento)} · ${esc(e.email)}</div></div>${estadoPill(e.estado)}<button class="btn" data-edit>${icon('pencil')} Editar</button></div>
     ${fichaEmpleado(e)}
+    <div class="grid g2" style="margin-top:1.2rem">${tarjetaVacaciones(e, 'Vacaciones')}<div class="card card-pad"><h3 class="row" style="margin:0 0 .4rem">${icon('history')} Antigüedad</h3><div class="score">${antiguedad(e.fecha_ingreso)}</div><small class="muted">Desde ${fecha(e.fecha_ingreso)}</small></div></div>
     <div class="grid g3" style="margin-top:1.2rem">
       <div class="card card-pad"><h3>Evaluaciones</h3>${evs.length ? evs.map((v) => `<div class="list-row"><div class="grow"><b>${esc(v.periodo)}</b><small>${fecha(v.fecha)} · ${esc(v.evaluador)}</small></div><span class="score">${v.general ?? '—'}</span></div>`).join('') : vacio('Sin evaluaciones')}</div>
       <div class="card card-pad"><h3>Permisos</h3>${perms.length ? perms.map((p) => `<div class="list-row"><div class="grow"><b>${esc(p.tipo)}</b><small>${fecha(p.desde)} → ${fecha(p.hasta)}</small></div>${estadoPill(p.estado)}</div>`).join('') : vacio('Sin permisos')}</div>
-      <div class="card card-pad"><div class="row between"><h3 style="margin:0">Recibos de sueldo</h3><button class="btn sm" data-recibo>${icon('plus')} Cargar</button></div>${recs.length ? recs.map((r) => `<div class="list-row"><div class="grow"><b>${esc(r.periodo)}</b><small>Neto ${plata(r.neto)}</small></div><button class="btn sm" data-ver-recibo="${r.id}">${icon('eye')}</button><button class="btn sm danger" data-del-recibo="${r.id}">${icon('trash-2')}</button></div>`).join('') : vacio('Sin recibos')}</div>
+      <div class="card card-pad"><div class="row between"><h3 style="margin:0">Recibos de sueldo</h3><button class="btn sm" data-recibo>${icon('plus')} Cargar</button></div>${recs.length ? recs.map((r) => `<div class="list-row"><div class="grow"><b>${esc(tituloPeriodo(r))}</b><small>Neto ${plata(r.neto)}</small></div><button class="btn sm" data-ver-recibo="${r.id}">${icon('eye')}</button><button class="btn sm danger" data-del-recibo="${r.id}">${icon('trash-2')}</button></div>`).join('') : vacio('Sin recibos')}</div>
     </div>`;
   c.querySelector('[data-edit]').onclick = () => editarEmpleado(e);
   c.querySelector('[data-recibo]').onclick = () => cargarRecibo(e);
@@ -208,11 +215,11 @@ async function cargarRecibo(e) {
 function verRecibo(r) {
   const empresa = db.list('empresa')[0] || {};
   const html = `<div id="recibo-print">
-    <div class="row between"><div><b style="font-size:1.2rem">${esc(empresa.nombre || 'WorkNova')}</b><div class="muted">${esc(empresa.direccion || '')}</div></div><div style="text-align:right"><b>Recibo de haberes</b><div class="muted">Período ${esc(r.periodo)}</div></div></div>
+    <div class="row between"><div><b style="font-size:1.2rem">${esc(empresa.nombre || 'WorkNova')}</b><div class="muted">${esc(empresa.direccion || '')}</div></div><div style="text-align:right"><b>Recibo de haberes</b><div class="muted">${r.sac ? esc(r.concepto) : `Período ${esc(r.periodo)}`}</div></div></div>
     <hr style="border:0;border-top:1px solid var(--border);margin:1rem 0">
     <p><b>Empleado:</b> ${esc(r.empleado)}${r.cuil ? ` · CUIL ${esc(r.cuil)}` : ''}${r.puesto ? `<br><b>Puesto:</b> ${esc(r.puesto)}` : ''}<br><b>Fecha de pago:</b> ${fecha(r.fecha_pago)}</p>
     <table><tr><th>Concepto</th><th style="text-align:right">Importe</th></tr>
-      <tr><td>Salario bruto</td><td style="text-align:right">${plata(r.bruto)}</td></tr>
+      <tr><td>${r.sac ? `Sueldo anual complementario${r.base_sac ? ` (50 % de ${plata(r.base_sac)}${r.dias_sac ? ` · ${esc(r.dias_sac)} días` : ''})` : ''}` : 'Salario bruto'}</td><td style="text-align:right">${plata(r.bruto)}</td></tr>
       ${(r.items || [{ l: 'Deducciones', monto: r.deducciones }]).map((i) => `<tr><td>${esc(i.l)}${i.pct ? ` (${i.pct}%)` : ''}</td><td style="text-align:right">- ${plata(i.monto)}</td></tr>`).join('')}
       <tr><td>Total deducciones</td><td style="text-align:right">- ${plata(r.deducciones)}</td></tr>
       <tr><td><b>Neto a cobrar</b></td><td style="text-align:right"><b>${plata(r.neto)}</b></td></tr></table>
@@ -299,6 +306,87 @@ function reclutamiento(c) {
 }
 
 // ---------- PERMISOS ----------
+// ---------- VACACIONES (Ley 20.744, arts. 150 a 153) ----------
+// Período vacacional N: vacaciones que empiezan entre el 1/5/N y el 30/4/N+1 (el goce legal va del 1/10 al 30/4).
+const periodoVacActual = (f = hoyISO()) => { const [a, m] = f.split('-').map(Number); return m >= 5 ? a : a - 1; };
+function diasVacacionesLCT(e, anio) {
+  if (Number(e?.vacaciones_dias) > 0) return Number(e.vacaciones_dias); // definido a mano (convenio, acuerdo)
+  if (!e?.fecha_ingreso) return 14;
+  const ing = new Date(e.fecha_ingreso + 'T12:00:00'), fin = new Date(anio, 11, 31, 12);
+  if (ing > fin) return 0;
+  const desde = ing > new Date(anio, 0, 1, 12) ? ing : new Date(anio, 0, 1, 12);
+  const habiles = Math.round(((fin - desde) / 864e5 + 1) * 5 / 7); // aproximado, de lunes a viernes
+  if (habiles < 130) return Math.floor(habiles / 20); // art. 153: menos de la mitad del año → 1 día cada 20 trabajados
+  const anios = (fin - ing) / (365.25 * 864e5); // antigüedad al 31/12 (art. 150)
+  return anios > 20 ? 35 : anios > 10 ? 28 : anios > 5 ? 21 : 14;
+}
+function saldoVacaciones(e, anio = periodoVacActual(), excluir = null) {
+  const corresponden = diasVacacionesLCT(e, anio);
+  const ini = `${anio}-05-01`, fin = `${anio + 1}-04-30`;
+  const vacs = db.where('permisos', (p) => p.empleado_id === e?.id && p.tipo === 'Vacaciones' && p.id !== excluir && (p.desde || '') >= ini && (p.desde || '') <= fin);
+  const suma = (est) => vacs.filter((p) => p.estado === est).reduce((a, p) => a + (Number(p.dias) || 0), 0);
+  const gozados = suma('aprobado'), pendientes = suma('pendiente');
+  return { anio, corresponden, gozados, pendientes, disponibles: corresponden - gozados - pendientes, manual: Number(e?.vacaciones_dias) > 0 };
+}
+function tarjetaVacaciones(e, titulo = 'Mis vacaciones') {
+  const v = saldoVacaciones(e); const pct = v.corresponden ? Math.min(100, ((v.gozados + v.pendientes) / v.corresponden) * 100) : 100;
+  return `<div class="card card-pad"><div class="row between"><h3 class="row" style="margin:0">${icon('palmtree')} ${esc(titulo)} ${v.anio}</h3><span class="pill ${v.disponibles < 0 ? 'bad' : v.disponibles ? 'ok' : ''}">${v.disponibles} disponibles</span></div>
+    <div class="vac-bar"><i class="${v.disponibles < 0 ? 'bad' : ''}" style="width:${pct}%"></i></div>
+    <small class="muted">Corresponden ${v.corresponden} días corridos${v.manual ? ' (definido por RR.HH.)' : ' según antigüedad (LCT art. 150)'} · ${v.gozados} aprobados${v.pendientes ? ` · ${v.pendientes} pendientes de aprobación` : ''}</small></div>`;
+}
+function verSaldosVacaciones() {
+  const anio = periodoVacActual();
+  const filas = db.where('empleados', (e) => e.estado !== 'inactivo').map((e) => ({ e, v: saldoVacaciones(e, anio) })).sort((a, b) => a.e.nombre_completo.localeCompare(b.e.nombre_completo));
+  const m = verModal(`Saldos de vacaciones · período ${anio}`, `<p class="muted" style="margin-top:0">Días corridos según antigüedad al 31/12/${anio} (14, 21, 28 o 35 días; art. 153 si trabajó menos de medio año). Cuenta las vacaciones que empiezan entre el 1/5/${anio} y el 30/4/${anio + 1}. Es un cálculo orientativo: verificá el convenio colectivo que corresponda.</p>
+    <div class="table-wrap"><table><tr><th>Empleado</th><th>Ingreso</th><th style="text-align:right">Corresponden</th><th style="text-align:right">Aprobados</th><th style="text-align:right">Pendientes</th><th style="text-align:right">Disponibles</th></tr>
+    ${filas.map(({ e, v }) => `<tr><td><b>${esc(e.nombre_completo)}</b><br><small class="muted">${esc(e.departamento)}</small></td><td>${fecha(e.fecha_ingreso)}</td><td style="text-align:right">${v.corresponden}${v.manual ? '*' : ''}</td><td style="text-align:right">${v.gozados}</td><td style="text-align:right">${v.pendientes}</td><td style="text-align:right"><span class="pill ${v.disponibles < 0 ? 'bad' : v.disponibles ? 'ok' : ''}">${v.disponibles}</span></td></tr>`).join('')}</table></div>
+    <div class="row between" style="margin-top:1rem"><small class="muted">* Días definidos a mano en la ficha del empleado.</small><button class="btn" data-csv-vac>${icon('file-spreadsheet')} Exportar Excel</button></div>`);
+  m.querySelector('[data-csv-vac]').onclick = () => descargarCSV(`vacaciones-${anio}`, ['Empleado', 'Departamento', 'Ingreso', 'Corresponden', 'Aprobados', 'Pendientes', 'Disponibles'], filas.map(({ e, v }) => [e.nombre_completo, e.departamento, e.fecha_ingreso, v.corresponden, v.gozados, v.pendientes, v.disponibles]));
+}
+
+// ---------- AGUINALDO / SAC (Ley 23.041) ----------
+const semestreActual = (f = hoyISO()) => { const [a, m] = f.split('-').map(Number); return { anio: a, sem: m <= 6 ? 1 : 2 }; };
+const periodoSAC = (anio, sem) => `${anio}-${sem === 1 ? '06' : '12'}-SAC`;
+const tituloPeriodo = (r) => r?.concepto || r?.periodo || '';
+function calcularSAC(e, anio, sem) {
+  const meses = [...Array(6)].map((_, i) => `${anio}-${String((sem - 1) * 6 + i + 1).padStart(2, '0')}`);
+  const brutos = db.where('recibos', (r) => r.empleado_id === e.id && !r.sac && meses.includes(r.periodo)).map((r) => Number(r.bruto) || 0);
+  const mejor = Math.max(0, ...brutos, brutos.length ? 0 : Number(e.salario) || 0);
+  const ini = new Date(anio, (sem - 1) * 6, 1, 12), fin = new Date(anio, sem * 6, 0, 12);
+  const ing = e.fecha_ingreso ? new Date(e.fecha_ingreso + 'T12:00:00') : ini;
+  if (ing > fin) return null;
+  const totalDias = Math.round((fin - ini) / 864e5) + 1, trabajados = Math.round((fin - (ing > ini ? ing : ini)) / 864e5) + 1;
+  const monto = Math.round((mejor / 2) * (trabajados / totalDias) * 100) / 100;
+  return { mejor, trabajados, totalDias, monto, deRecibos: brutos.length > 0 };
+}
+async function liquidarSAC() {
+  const { anio, sem } = semestreActual();
+  const activos = db.where('empleados', (e) => e.estado !== 'inactivo' && Number(e.salario) > 0);
+  const r = await formulario({ titulo: 'Liquidar aguinaldo (SAC)', campos: [
+    { k: 'sem', label: 'Semestre', type: 'select', options: [['1', '1º semestre (vence 30/6)'], ['2', '2º semestre (vence 18/12)']], def: String(sem) },
+    { k: 'anio', label: 'Año', type: 'number', min: 2000, max: 2100, def: anio, req: true },
+    { k: 'fecha_pago', label: 'Fecha de pago', type: 'date', def: hoyISO() },
+    { k: 'sindicato', label: 'Cuota sindical para todos (%)', type: 'number', min: 0, max: 10, step: 0.5, def: 0 },
+    { sec: `Se calcula el 50 % de la mejor remuneración bruta del semestre (de los recibos cargados; si no hay, el salario de la ficha), proporcional a los días trabajados si ingresaron durante el semestre. Se descuentan ${APORTES.map(([, l, p]) => `${l} ${p}%`).join(', ')}. Es una liquidación simplificada: verificala con tu contador.`, color: 't' }], guardar: 'Calcular' });
+  if (!r) return;
+  const s = Number(r.sem), a = Number(r.anio), periodo = periodoSAC(a, s), concepto = `SAC ${s}º semestre ${a}`;
+  const calc = activos.map((e) => ({ e, x: calcularSAC(e, a, s), ya: db.where('recibos', (x) => x.empleado_id === e.id && x.periodo === periodo).length > 0 })).filter((f) => f.x && f.x.monto > 0);
+  const nuevos = calc.filter((f) => !f.ya);
+  if (!nuevos.length) return toast(calc.length ? `Todos ya tienen el ${concepto} liquidado` : 'No hay empleados para liquidar');
+  const m = verModal(`Vista previa · ${concepto}`, `<div class="table-wrap"><table><tr><th>Empleado</th><th style="text-align:right">Mejor bruto</th><th style="text-align:right">Días</th><th style="text-align:right">SAC bruto</th><th style="text-align:right">Neto</th></tr>
+    ${calc.map(({ e, x, ya }) => `<tr${ya ? ' style="opacity:.5"' : ''}><td><b>${esc(e.nombre_completo)}</b>${ya ? ' <span class="pill">ya liquidado</span>' : ''}<br><small class="muted">${x.deRecibos ? 'según recibos' : 'según salario de la ficha'}</small></td><td style="text-align:right">${plata(x.mejor)}</td><td style="text-align:right">${x.trabajados}/${x.totalDias}</td><td style="text-align:right">${plata(x.monto)}</td><td style="text-align:right"><b>${plata(liquidar(x.monto, r.sindicato, 0).neto)}</b></td></tr>`).join('')}</table></div>
+    <div class="row" style="justify-content:flex-end;margin-top:1rem"><button class="btn" data-cancel>Cancelar</button><button class="btn primary" data-gen>${icon('receipt')} Generar ${nuevos.length} recibo${nuevos.length > 1 ? 's' : ''}</button></div>`);
+  m.querySelector('[data-cancel]').onclick = () => m.remove();
+  m.querySelector('[data-gen]').onclick = () => {
+    for (const { e, x } of nuevos) {
+      const liq = liquidar(x.monto, r.sindicato, 0);
+      db.create('recibos', { empleado_id: e.id, empleado: e.nombre_completo, email: e.email, cuil: e.cuil, puesto: e.puesto, periodo, concepto, sac: true, fecha_pago: r.fecha_pago, bruto: x.monto, items: liq.items, deducciones: liq.deducciones, neto: liq.neto, archivo: null, base_sac: x.mejor, dias_sac: `${x.trabajados}/${x.totalDias}` });
+      const u = usuarioDeEmpleado(e.id); if (u) notificar(u.id, `Tenés un nuevo recibo: ${concepto}.`);
+    }
+    m.remove(); toast(`Se generaron ${nuevos.length} recibos de aguinaldo`); render();
+  };
+}
+
 const TIPOS_PERMISO = ['Vacaciones', 'Enfermedad', 'Estudio / examen', 'Trámite personal', 'Maternidad / paternidad', 'Duelo', 'Mudanza', 'Otro'];
 async function solicitarPermiso(empId) {
   const r = await formulario({ titulo: 'Solicitar permiso', campos: [
@@ -310,6 +398,10 @@ async function solicitarPermiso(empId) {
   if (r.hasta < r.desde) return toast('La fecha "hasta" no puede ser anterior a "desde"');
   const id = empId || r.empleado_id; const e = db.get('empleados', id);
   const dias = Math.round((new Date(r.hasta) - new Date(r.desde)) / 864e5) + 1;
+  if (r.tipo === 'Vacaciones' && e) {
+    const v = saldoVacaciones(e, periodoVacActual(r.desde));
+    if (dias > v.disponibles && !(await confirmar(`La solicitud es de ${dias} días y ${empId ? 'te quedan' : 'le quedan'} ${Math.max(0, v.disponibles)} disponibles del período ${v.anio} (corresponden ${v.corresponden}, ${v.gozados} aprobados, ${v.pendientes} pendientes).\n¿Enviarla igual?`, { titulo: 'Supera el saldo de vacaciones', ok: 'Enviar igual', peligro: false }))) return;
+  }
   db.create('permisos', { empleado_id: id, empleado: e?.nombre_completo, departamento: e?.departamento, tipo: r.tipo, desde: r.desde, hasta: r.hasta, dias, motivo: r.motivo, estado: 'pendiente', fecha: new Date().toISOString() });
   admins().forEach((a) => notificar(a.id, `${e?.nombre_completo} solicitó un permiso (${r.tipo}).`));
   toast('Solicitud enviada'); render();
@@ -320,6 +412,7 @@ function resolverPermiso(id, estado, comentario = '') {
   toast(`Permiso ${estado}`); render();
 }
 function filaPermiso(p, acciones, extra = '') {
+  if (acciones && p.tipo === 'Vacaciones') { const e = db.get('empleados', p.empleado_id); if (e) { const v = saldoVacaciones(e, periodoVacActual(p.desde), p.id); const queda = v.corresponden - v.gozados - (p.dias || 0); extra = `<span class="pill ${queda < 0 ? 'bad' : 'ok'}" title="Período ${v.anio}: corresponden ${v.corresponden}, aprobados ${v.gozados}">${queda < 0 ? `Excede ${-queda} d` : `Le quedarían ${queda} d`}</span>` + extra; } }
   return `<div class="list-row"><span class="avatar">${inicial(p.empleado)}</span><div class="grow"><b>${esc(p.empleado)}</b><small>${esc(p.tipo)} · ${fecha(p.desde)} → ${fecha(p.hasta)} (${p.dias || '?'} días)${p.motivo ? ' · ' + esc(p.motivo) : ''}</small></div>${extra}${acciones ? `<button class="btn sm ok" data-ok="${p.id}">${icon('check')} Aprobar</button><button class="btn sm danger" data-no="${p.id}">${icon('x')} Rechazar</button>` : estadoPill(p.estado)}</div>`;
 }
 function bindPermisos(c) {
@@ -336,9 +429,10 @@ function panelPermisos(c, dep = null) {
   bindPermisos(c);
 }
 function permisos(c) {
-  c.innerHTML = header('Gestión de Permisos', 'Licencias y ausencias del personal', `<button class="btn primary" data-nuevo>${icon('plus')} Registrar permiso</button>`) + '<div data-p></div>';
+  c.innerHTML = header('Gestión de Permisos', 'Licencias y ausencias del personal', `<button class="btn" data-saldos>${icon('palmtree')} Saldos de vacaciones</button><button class="btn primary" data-nuevo>${icon('plus')} Registrar permiso</button>`) + '<div data-p></div>';
   panelPermisos(c.querySelector('[data-p]'));
   c.querySelector('[data-nuevo]').onclick = () => solicitarPermiso(null);
+  c.querySelector('[data-saldos]').onclick = () => verSaldosVacaciones();
 }
 
 // ---------- EVALUACIONES ----------
@@ -683,7 +777,7 @@ function portal(c, params = [], modo = 'personal') {
   const evs = db.where('evaluaciones', (v) => v.empleado_id === emp.id && v.estado === 'completada');
   const caps = db.where('capacitaciones', (x) => (x.inscriptos || []).includes(emp.id));
   pc.innerHTML = `<div class="grid g4 mb">
-      <button class="tile violet" data-permiso>${icon('calendar')}<b>Solicitar Permiso</b><small>Vacaciones, enfermedad, etc.</small></button>
+      <button class="tile violet" data-permiso>${icon('calendar')}<b>Solicitar Permiso</b><small>${(() => { const v = saldoVacaciones(emp); return `${Math.max(0, v.disponibles)} días de vacaciones disponibles`; })()}</small></button>
       <button class="tile blue" data-datos>${icon('user')}<b>Mis Datos</b><small>Actualizar información personal</small></button>
       <button class="tile green" data-objs>${icon('target')}<b>Mis Objetivos</b><small>${objs.filter((o) => o.estado === 'en progreso').length} activos</small></button>
       <a class="tile amber" href="#/asistencia">${icon('clock')}<b>Fichar</b><small>${fichadaAbierta(emp.id) ? 'Entrada registrada · marcar salida' : 'Registrar entrada'}</small></a></div>
@@ -691,8 +785,9 @@ function portal(c, params = [], modo = 'personal') {
       return cs.length ? `<div class="mb"><div class="row between" style="margin-bottom:.6rem"><h3 class="row" style="margin:0">${icon('megaphone')} Comunicados de ${esc(emp.departamento)}</h3>${sinLeer ? `<span class="pill warn">${sinLeer} sin leer</span>` : '<span class="pill ok">Todo leído</span>'}</div>${cs.slice(0, 3).map((x) => tarjetaComunicado(x, { emp })).join('')}</div>` : ''; })()}
     <div class="card card-pad mb"><div class="row between"><h3 class="row" style="margin:0">${icon('briefcase')} Funciones de mi Puesto</h3><span class="pill">${esc(emp.puesto)}</span></div><p class="muted">Responsabilidades asignadas a tu rol en el área de ${esc(emp.departamento)}</p>
       ${(FUNCIONES[emp.departamento] || ['Cumplir con las responsabilidades asignadas por la dirección', 'Mantener comunicación fluida con el equipo', 'Contribuir a los objetivos del área']).map((f) => `<div class="list-row">${icon('circle-check')}<div class="grow">${esc(f)}</div></div>`).join('')}</div>
+    <div class="mb">${tarjetaVacaciones(emp)}</div>
     <div class="grid g2 mb"><div class="card card-pad"><h3>Mis Solicitudes de Permiso</h3>${mios.length ? mios.map((p) => `<div class="list-row"><div class="grow"><b>${esc(p.tipo)}</b><small>${fecha(p.desde)} → ${fecha(p.hasta)}${p.comentario ? ' · ' + esc(p.comentario) : ''}</small></div>${estadoPill(p.estado)}</div>`).join('') : vacio('No tenés solicitudes de permiso')}</div>
-      <div class="card card-pad"><h3>Mis Recibos de Pago</h3>${recs.length ? recs.map((r) => `<div class="list-row">${icon('receipt')}<div class="grow"><b>${esc(r.periodo)}</b><small>Neto ${plata(r.neto)} · pagado ${fecha(r.fecha_pago)}</small></div><button class="btn sm" data-rec="${r.id}">${icon('eye')} Ver</button></div>`).join('') : vacio('No hay recibos disponibles')}</div></div>
+      <div class="card card-pad"><h3>Mis Recibos de Pago</h3>${recs.length ? recs.map((r) => `<div class="list-row">${icon('receipt')}<div class="grow"><b>${esc(tituloPeriodo(r))}</b><small>Neto ${plata(r.neto)} · pagado ${fecha(r.fecha_pago)}</small></div><button class="btn sm" data-rec="${r.id}">${icon('eye')} Ver</button></div>`).join('') : vacio('No hay recibos disponibles')}</div></div>
     <div class="grid g2"><div class="card card-pad"><h3>Mis Evaluaciones</h3>${evs.length ? evs.map((v) => `<div class="list-row"><div class="grow"><b>${esc(v.periodo)}</b><small>${esc(v.evaluador)} · ${fecha(v.fecha)}</small></div><span class="score">${v.general ?? '—'}</span><button class="btn sm" data-ev="${v.id}">${icon('eye')}</button></div>`).join('') : vacio('Sin evaluaciones completadas')}</div>
       <div class="card card-pad"><h3>Mis Capacitaciones</h3>${caps.length ? caps.map((x) => `<div class="list-row">${icon('graduation-cap')}<div class="grow"><b>${esc(x.titulo)}</b><small>${fecha(x.inicio)} · ${esc(x.modalidad)}</small></div>${estadoPill(x.estado)}</div>`).join('') : vacio('No estás inscripto en capacitaciones')}<a class="btn sm" href="#/capacitacion">Ver programas</a></div></div>`;
   pc.querySelector('[data-permiso]').onclick = () => solicitarPermiso(emp.id);
@@ -906,7 +1001,7 @@ function portalDepartamento(c) {
       const avance = objs.length ? Math.round(objs.reduce((a, o) => a + (Number(o.progreso) || 0), 0) / objs.length) : 0;
       const prom = equipo.filter((e) => e.desempeno); const p = prom.length ? (prom.reduce((a, e) => a + Number(e.desempeno), 0) / prom.length).toFixed(1) : '—';
       const presentes = equipo.filter((e) => ['Trabajando', 'Ya se retiró'].includes(estadoHoy(e)[1])).length;
-      const en14 = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
+      const en14 = isoLocal(new Date(Date.now() + 14 * 864e5));
       const proxAus = db.where('permisos', (x) => x.departamento === dep && x.estado !== 'rechazado' && x.hasta >= hoy && x.desde <= en14).sort((a, b) => a.desde.localeCompare(b.desde));
       const cumples = cumpleanosProximos(30).filter(({ e }) => e.departamento === dep);
       const sinEval = equipo.filter((e) => diasDesde(ultimaEval(e.id)?.fecha) > 180);
@@ -1136,12 +1231,13 @@ function reportes(c) {
     </div>
     <div class="grid g3 mb">${statTxt('Horas trabajadas (mes)', fmtHoras(horasMes), 'clock', 't-blue')}${statTxt('Horas de capacitación', horasCap + ' h', 'graduation-cap', 't-violet')}${statTxt('Candidatos contratados', `${contratados} de ${cand.length}`, 'briefcase', 't-green')}</div>
     <div class="card card-pad no-print"><h3 class="row">${icon('file-spreadsheet')} Exportar a Excel</h3><p class="muted" style="margin-top:0">Descarga archivos CSV que se abren directamente con Excel o Google Sheets.</p>
-      <div class="row"><button class="btn" data-x="emp">${icon('users')} Empleados</button><button class="btn" data-x="perm">${icon('calendar')} Permisos</button><button class="btn" data-x="eval">${icon('award')} Evaluaciones</button><button class="btn" data-x="rec">${icon('receipt')} Recibos</button><button class="btn" data-x="cand">${icon('briefcase')} Candidatos</button><button class="btn" data-x="cap">${icon('graduation-cap')} Capacitaciones</button></div></div>`;
+      <div class="row"><button class="btn" data-x="emp">${icon('users')} Empleados</button><button class="btn" data-x="perm">${icon('calendar')} Permisos</button><button class="btn" data-x="vac">${icon('palmtree')} Saldos de vacaciones</button><button class="btn" data-x="eval">${icon('award')} Evaluaciones</button><button class="btn" data-x="rec">${icon('receipt')} Recibos</button><button class="btn" data-x="cand">${icon('briefcase')} Candidatos</button><button class="btn" data-x="cap">${icon('graduation-cap')} Capacitaciones</button></div></div>`;
   const X = {
     emp: exportarEmpleados,
     perm: () => descargarCSV('permisos', ['Empleado', 'Departamento', 'Tipo', 'Desde', 'Hasta', 'Días', 'Estado', 'Motivo', 'Resuelto por'], db.list('permisos').map((p) => [p.empleado, p.departamento, p.tipo, p.desde, p.hasta, p.dias, p.estado, p.motivo, p.resuelto_por])),
+    vac: () => { const anio = periodoVacActual(); descargarCSV(`vacaciones-${anio}`, ['Empleado', 'Departamento', 'Ingreso', 'Corresponden', 'Aprobados', 'Pendientes', 'Disponibles'], db.where('empleados', (e) => e.estado !== 'inactivo').map((e) => { const v = saldoVacaciones(e, anio); return [e.nombre_completo, e.departamento, e.fecha_ingreso, v.corresponden, v.gozados, v.pendientes, v.disponibles]; })); },
     eval: () => descargarCSV('evaluaciones', ['Empleado', 'Evaluador', 'Fecha', 'Período', 'Técnicas', 'Blandas', 'Liderazgo', 'Equipo', 'General', 'Estado', 'Fortalezas', 'Mejoras', 'Plan'], db.list('evaluaciones').map((v) => [v.empleado, v.evaluador, v.fecha, v.periodo, v.tecnicas, v.blandas, v.liderazgo, v.equipo, v.general, v.estado, v.fortalezas, v.mejoras, v.plan])),
-    rec: () => descargarCSV('recibos', ['Empleado', 'CUIL', 'Período', 'Fecha de pago', 'Bruto', 'Deducciones', 'Neto'], db.list('recibos').map((r) => [r.empleado, r.cuil, r.periodo, r.fecha_pago, r.bruto, r.deducciones, r.neto])),
+    rec: () => descargarCSV('recibos', ['Empleado', 'CUIL', 'Período', 'Fecha de pago', 'Bruto', 'Deducciones', 'Neto'], db.list('recibos').map((r) => [r.empleado, r.cuil, tituloPeriodo(r), r.fecha_pago, r.bruto, r.deducciones, r.neto])),
     cand: () => descargarCSV('candidatos', ['Nombre', 'Email', 'Teléfono', 'Puesto', 'Departamento', 'Experiencia', 'Etapa', 'Puntaje'], cand.map((x) => [x.nombre, x.email, x.telefono, x.puesto, x.departamento, x.experiencia, x.etapa, x.puntaje])),
     cap: () => descargarCSV('capacitaciones', ['Título', 'Inicio', 'Fin', 'Horas', 'Modalidad', 'Instructor', 'Estado', 'Inscriptos'], db.list('capacitaciones').map((x) => [x.titulo, x.inicio, x.fin, x.horas, x.modalidad, x.instructor, x.estado, (x.inscriptos || []).map(nombreEmp)])),
   };

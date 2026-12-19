@@ -26,7 +26,7 @@ const FERIADOS_2026 = [
 ];
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-const hoy = () => new Date().toISOString().slice(0, 10);
+const hoy = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
 function semilla() {
   const emp = (nombre, email, puesto, dep, tel, salario, desempeno, habilidades, extra = {}) => ({

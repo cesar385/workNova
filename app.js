@@ -8,7 +8,9 @@ export const fechaHora = (f) => new Date(f).toLocaleString('es-AR', { dateStyle:
 export const plata = (n) => (n || n === 0) ? '$ ' + Number(n).toLocaleString('es-AR') : '—';
 export const inicial = (n) => esc((n || '?').trim()[0]?.toUpperCase() || '?');
 export const icon = (n) => `<i data-lucide="${n}"></i>`;
-export const hoyISO = () => new Date().toISOString().slice(0, 10);
+// Fecha AAAA-MM-DD en hora local (toISOString usa UTC: en Argentina, después de las 21 h daba el día siguiente)
+export const isoLocal = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+export const hoyISO = () => isoLocal();
 
 export function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
@@ -56,7 +58,21 @@ export function formulario({ titulo, campos, valores = {}, guardar = 'Guardar', 
   });
 }
 
-export function confirmar(texto) { return Promise.resolve(window.confirm(texto)); }
+export function confirmar(texto, { titulo = 'Confirmar', ok = 'Confirmar', peligro = /eliminar|borrar|no se puede deshacer/i.test(texto) } = {}) {
+  return new Promise((resolve) => {
+    const bg = document.createElement('div'); bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" style="max-width:440px"><header><h2>${esc(titulo)}</h2><button type="button" class="icon-btn" data-x>${icon('x')}</button></header>
+      <div class="mbody"><div class="row" style="align-items:flex-start;gap:.8rem;flex-wrap:nowrap"><span class="${peligro ? 't-red' : 't-amber'}">${icon(peligro ? 'triangle-alert' : 'circle-help')}</span><p style="margin:0;white-space:pre-line">${esc(texto)}</p></div></div>
+      <footer><button type="button" class="btn" data-x>Cancelar</button><button type="button" class="btn ${peligro ? 'danger-solid' : 'primary'}" data-ok>${esc(ok)}</button></footer></div>`;
+    document.body.appendChild(bg); refrescarIconos();
+    const cerrar = (r) => { document.removeEventListener('keydown', tecla); bg.remove(); resolve(r); };
+    const tecla = (e) => { if (e.key === 'Escape') cerrar(false); };
+    document.addEventListener('keydown', tecla);
+    bg.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => cerrar(false));
+    bg.onclick = (e) => { if (e.target === bg) cerrar(false); };
+    const b = bg.querySelector('[data-ok]'); b.onclick = () => cerrar(true); b.focus();
+  });
+}
 
 export function verModal(titulo, html, ancho = true) {
   const bg = document.createElement('div'); bg.className = 'modal-bg';
@@ -354,6 +370,6 @@ setInterval(() => {
   if (sesion.usuario && Date.now() - ultimaActividad > 30 * 60 * 1000) { sesion.salir(); document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); render(); toast('Sesión cerrada por inactividad'); }
 }, 60 * 1000);
 
-window.addEventListener('hashchange', () => { app.querySelector('.shell')?.classList.remove('open'); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); app.querySelector('.shell')?.classList.remove('open'); render(); window.scrollTo(0, 0); });
 alCambiar(() => { if (document.querySelector('.modal-bg')) return; render(); });
 render();

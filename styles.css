@@ -366,3 +366,8 @@ button.alert { font: inherit; color: inherit; }
 @media (max-width: 860px) { .dep-hero { padding: 1.1rem; } .dep-hero h2 { font-size: 1.35rem; } .dep-chat .chat-main { height: 65vh; } }
 .tabs a.tab-link { padding: .5rem 1rem; border-radius: 9px; font-weight: 600; color: var(--muted); display: inline-flex; gap: .45rem; align-items: center; }
 .tabs a.tab-link.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.btn.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.danger-solid:hover { filter: brightness(.92); }
+.vac-bar { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; margin: .5rem 0 .3rem; }
+.vac-bar i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
+.vac-bar i.bad { background: var(--bad); }
