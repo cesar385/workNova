@@ -1011,16 +1011,28 @@ function portalDepartamento(c) {
   const pendP = db.where('permisos', (p) => p.departamento === dep && p.estado === 'pendiente' && !propio(p));
   const pendD = db.where('documentos', (d) => d.departamento === dep && d.estado === 'pendiente' && !propio(d));
   const nPend = pendP.length + pendD.length;
-  const tabs = [['resumen', 'Resumen', 'layout-dashboard'], ['equipo', 'Equipo', 'users'], ['asistencia', 'Asistencia', 'clock'], ['comunicados', 'Comunicados', 'megaphone'], ['chat', 'Chat del área', 'message-square'],
-    ['aprobaciones', `Aprobaciones${nPend ? ` <span class="badge-n">${nPend}</span>` : ''}`, 'square-check-big'], ['permisos', 'Permisos', 'calendar'], ['evaluaciones', 'Evaluaciones', 'award'],
-    ['objetivos', 'Objetivos', 'target'], ['capacitacion', 'Capacitación', 'graduation-cap'], ['reclutamiento', 'Reclutamiento', 'briefcase']];
+  const evPendDep = db.where('evaluaciones', (v) => v.estado === 'pendiente' && ids.has(v.empleado_id)).length;
+  const candDep = db.where('candidatos', (x) => x.departamento === dep && !['contratado', 'rechazado'].includes(x.etapa)).length;
+  const objDep = db.where('objetivos', (o) => o.estado === 'en progreso' && (o.departamento === dep || ids.has(o.empleado_id))).length;
+  // [clave, etiqueta, ícono, contador, tipo de aviso]
+  const GRUPOS_DEP = [
+    ['Equipo', [['resumen', 'Resumen', 'layout-dashboard'], ['equipo', 'Equipo', 'users', equipo.length], ['asistencia', 'Asistencia', 'clock']]],
+    ['Comunicación', [['comunicados', 'Comunicados', 'megaphone'], ['chat', 'Chat del área', 'message-square']]],
+    ['Gestión', [['aprobaciones', 'Aprobaciones', 'square-check-big', nPend, 'bad'], ['permisos', 'Permisos', 'calendar', pendP.length, 'warn'], ['evaluaciones', 'Evaluaciones', 'award', evPendDep, 'warn'],
+      ['objetivos', 'Objetivos', 'target', objDep], ['capacitacion', 'Capacitación', 'graduation-cap'], ['reclutamiento', 'Reclutamiento', 'briefcase', candDep]]],
+  ];
+  const tabs = GRUPOS_DEP.flatMap(([, ts]) => ts);
   if (!tabs.some(([k]) => k === tabDep)) tabDep = 'resumen';
   c.innerHTML = `<div class="dep-hero mb"><div class="dep-hero-ico">${icon('building-2')}</div><div style="flex:1;min-width:0"><small>Portal del departamento</small><h2>${esc(dep)}</h2>
       <div class="dep-meta">${jefeArea ? `<span>${icon('user-round')} Responsable: <b>${esc(jefeArea.nombre_completo)}</b></span>` : ''}<span>${icon('users')} ${equipo.length} integrante${equipo.length === 1 ? '' : 's'}</span>${nPend ? `<span>${icon('bell-ring')} ${nPend} pendiente${nPend === 1 ? '' : 's'}</span>` : ''}</div></div>
       <div class="row no-print">${sesion.esGestor ? `<select data-dep style="width:auto">${DEPARTAMENTOS.map((d) => `<option ${d === dep ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : ''}<button class="btn" data-informe>${icon('file-spreadsheet')} Informe del área</button></div></div>
-    <div class="tabs dep-tabs">${tabs.map(([k, l, i]) => `<button data-dt="${k}" class="${tabDep === k ? 'on' : ''}">${icon(i)} ${l}</button>`).join('')}</div><div data-dc></div>`;
+    <nav class="dep-nav no-print" role="tablist" aria-label="Secciones del área">${GRUPOS_DEP.map(([g, ts]) => `<div class="dep-grupo"><span class="dep-grupo-t">${g}</span><div class="dep-grupo-b">${ts.map(([k, l, i, n, t]) => `<button role="tab" aria-selected="${tabDep === k}" data-dt="${k}" class="${tabDep === k ? 'on' : ''}" title="${l}">${icon(i)}<span>${l}</span>${n ? `<em class="dep-n ${t || ''}">${n}</em>` : ''}</button>`).join('')}</div></div>`).join('')}</nav>
+    <label class="dep-nav-movil no-print"><span>Sección</span><select data-dt-sel>${GRUPOS_DEP.map(([g, ts]) => `<optgroup label="${g}">${ts.map(([k, l, , n]) => `<option value="${k}" ${tabDep === k ? 'selected' : ''}>${l}${n ? ` (${n})` : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>
+    <div data-dc></div>`;
   c.querySelector('[data-dep]')?.addEventListener('change', (e) => { depElegido = e.target.value; render(); });
   on(c, '[data-dt]', 'click', (b) => { tabDep = b.dataset.dt; render(); });
+  on(c, '[role=tab]', 'keydown', (b, e) => { if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return; e.preventDefault(); const i = tabs.findIndex(([k]) => k === tabDep); tabDep = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length][0]; render(); c.querySelector('[role=tab].on')?.focus(); });
+  c.querySelector('[data-dt-sel]').onchange = (e) => { tabDep = e.target.value; render(); };
   c.querySelector('[data-informe]').onclick = () => descargarCSV(`informe-${dep.toLowerCase().replace(/\s+/g, '-')}`,
     ['Empleado', 'Puesto', 'Estado hoy', 'Antigüedad', 'Desempeño', 'Última evaluación', 'Objetivos activos', 'Días de permiso en el año', 'Capacitaciones'],
     equipo.map((e) => { const ev = ultimaEval(e.id); const anio = String(new Date().getFullYear()); return [e.nombre_completo, e.puesto, estadoHoy(e)[1], antiguedad(e.fecha_ingreso), e.desempeno, ev ? `${ev.periodo} (${ev.general ?? '—'})` : 'Nunca', db.where('objetivos', (o) => o.empleado_id === e.id && o.estado === 'en progreso').length, db.where('permisos', (p) => p.empleado_id === e.id && p.estado === 'aprobado' && (p.desde || '').startsWith(anio)).reduce((a, p) => a + (p.dias || 0), 0), db.where('capacitaciones', (x) => (x.inscriptos || []).includes(e.id)).map((x) => x.titulo)]; }));
